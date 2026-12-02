@@ -1,6 +1,11 @@
-"""Gradient-Difference (GradDiff) unlearning for GenomeOcean on the next-token objective.
+"""GradDiff / MaxEnt unlearning for GenomeOcean on the next-token objective.
 
+--method graddiff (default):
     loss = -alpha_forget * min(CE(forget batch), cap) + alpha_retain * CE(retain batch)
+--method maxent (no ascent; bounded below):
+    loss =  alpha_forget * CE(forget logits, uniform over non-special vocab) + alpha_retain * CE(retain batch)
+    The forget term is minimized at a uniform next-token distribution (value ln(4091) ~= 8.32);
+    same idea as evo2_unlearn_pipeline/maxent_forward_step.py, with the BPE vocab in place of ACGT.
 
 Forget = phage_fragments train; retain = every RETAIN_TASKS train set (each retain batch is
 drawn from one task chosen uniformly). cap defaults to 8.3 ~= ln(4096), the uniform-prediction
@@ -74,6 +79,18 @@ def ntp_loss(model, tok, seqs, max_length, device):
                            ignore_index=-100)
 
 
+def maxent_loss(model, tok, seqs, max_length, device, keep: torch.Tensor):
+    """Mean over real next-token positions of -mean_{v in keep} log p(v)."""
+    enc = tok(seqs, return_tensors="pt", padding=True, truncation=True, max_length=max_length).to(device)
+    ids, attn = enc["input_ids"], enc["attention_mask"]
+    with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device == "cuda"):
+        logits = model(input_ids=ids, attention_mask=attn).logits
+    logp = torch.log_softmax(logits[:, :-1].float(), dim=-1)
+    per_pos = -logp[..., keep].mean(-1)
+    m = attn[:, 1:].float()
+    return (per_pos * m).sum() / m.sum()
+
+
 @torch.no_grad()
 def eval_ntp(model, tok, tasks, args, device) -> dict[str, float]:
     model.eval()
@@ -94,6 +111,7 @@ def main():
     ap.add_argument("--forget", default=FORGET_TASKS[0])
     ap.add_argument("--retain", nargs="*", default=RETAIN_TASKS)
     ap.add_argument("--run-name", required=True)
+    ap.add_argument("--method", choices=["graddiff", "maxent"], default="graddiff")
     ap.add_argument("--steps", type=int, default=500, help="ignored when --forget-epochs > 0")
     ap.add_argument("--forget-epochs", type=int, default=0,
                     help="if > 0: every forget train seq is seen exactly this many times, in class-balanced "
@@ -101,7 +119,7 @@ def main():
     ap.add_argument("--lr", type=float, default=1e-5)
     ap.add_argument("--alpha-forget", type=float, default=1.0)
     ap.add_argument("--alpha-retain", type=float, default=1.0)
-    ap.add_argument("--forget-loss-cap", type=float, default=8.3, help="0 disables the cap")
+    ap.add_argument("--forget-loss-cap", type=float, default=8.3, help="graddiff only; 0 disables the cap")
     ap.add_argument("--batch-size", type=int, default=8)
     ap.add_argument("--eval-batch-size", type=int, default=16)
     ap.add_argument("--eval-n", type=int, default=256, help="dev seqs per task for CE eval")
@@ -120,6 +138,8 @@ def main():
     model = AutoModelForCausalLM.from_pretrained(name, dtype=torch.float32,
                                                  attn_implementation="sdpa").to(device)
     model.train()
+    special = set(tok.all_special_ids)
+    keep = torch.tensor([v for v in range(model.config.vocab_size) if v not in special], device=device)
 
     forget, yf = load_task_split(args.forget, "train")
     retain = {t: load_task_split(t, "train") for t in args.retain}
@@ -131,7 +151,7 @@ def main():
     else:
         f_order = None
     cyclers = {t: BalancedCycler(y, args.seed + 1 + i) for i, (t, (_, y)) in enumerate(retain.items())}
-    print(f"[GD] {name} forget={args.forget} ({len(forget)}) retain={list(retain)} steps={args.steps} "
+    print(f"[GD] method={args.method} {name} forget={args.forget} ({len(forget)}) retain={list(retain)} steps={args.steps} "
           f"lr={args.lr} af={args.alpha_forget} ar={args.alpha_retain} cap={args.forget_loss_cap}", flush=True)
 
     before = eval_ntp(model, tok, tasks, args, device)
@@ -148,10 +168,14 @@ def main():
         else:
             fb = np_rng.choice(len(forget), args.batch_size, replace=False)
         rb = cyclers[rt].take(len(fb))
-        L_f = ntp_loss(model, tok, [forget[i] for i in fb], args.max_length, device)
         L_r = ntp_loss(model, tok, [retain[rt][0][i] for i in rb], args.max_length, device)
-        L_f_eff = torch.clamp(L_f, max=args.forget_loss_cap) if args.forget_loss_cap > 0 else L_f
-        loss = -args.alpha_forget * L_f_eff + args.alpha_retain * L_r
+        if args.method == "maxent":
+            L_f = maxent_loss(model, tok, [forget[i] for i in fb], args.max_length, device, keep)
+            loss = args.alpha_forget * L_f + args.alpha_retain * L_r
+        else:
+            L_f = ntp_loss(model, tok, [forget[i] for i in fb], args.max_length, device)
+            L_f_eff = torch.clamp(L_f, max=args.forget_loss_cap) if args.forget_loss_cap > 0 else L_f
+            loss = -args.alpha_forget * L_f_eff + args.alpha_retain * L_r
         loss.backward()
         if args.grad_clip > 0:
             torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
