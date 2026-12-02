@@ -29,6 +29,41 @@ from common import FORGET_TASKS, HERE, MODELS, RETAIN_TASKS, load_task_split
 RUNS_DIR = HERE / "runs"
 
 
+def balanced_epoch_order(y: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """One epoch: every index exactly once, classes round-robin interleaved (each shuffled), so any
+    contiguous batch whose size is a multiple of n_classes is class-balanced while classes last."""
+    pools = [rng.permutation(np.flatnonzero(y == c)) for c in np.unique(y)]
+    order, i = [], 0
+    while any(i < len(p) for p in pools):
+        order += [p[i] for p in pools if i < len(p)]
+        i += 1
+    return np.array(order)
+
+
+class BalancedCycler:
+    """Endless class-balanced sampler: each class cycles through its own reshuffled order."""
+
+    def __init__(self, y: np.ndarray, seed: int):
+        self.rng = np.random.default_rng(seed)
+        self.classes = np.unique(y)
+        self.idx = {c: np.flatnonzero(y == c) for c in self.classes}
+        self.order = {c: self.rng.permutation(self.idx[c]) for c in self.classes}
+        self.pos = {c: 0 for c in self.classes}
+        self.passes = {c: 0 for c in self.classes}
+
+    def _next(self, c):
+        if self.pos[c] == len(self.order[c]):
+            self.order[c], self.pos[c] = self.rng.permutation(self.idx[c]), 0
+            self.passes[c] += 1
+        self.pos[c] += 1
+        return self.order[c][self.pos[c] - 1]
+
+    def take(self, n: int) -> list[int]:
+        k = len(self.classes)
+        out = [self._next(self.classes[j % k]) for j in range(n)]
+        return out
+
+
 def ntp_loss(model, tok, seqs, max_length, device):
     enc = tok(seqs, return_tensors="pt", padding=True, truncation=True, max_length=max_length).to(device)
     ids, attn = enc["input_ids"], enc["attention_mask"]
@@ -59,7 +94,10 @@ def main():
     ap.add_argument("--forget", default=FORGET_TASKS[0])
     ap.add_argument("--retain", nargs="*", default=RETAIN_TASKS)
     ap.add_argument("--run-name", required=True)
-    ap.add_argument("--steps", type=int, default=500)
+    ap.add_argument("--steps", type=int, default=500, help="ignored when --forget-epochs > 0")
+    ap.add_argument("--forget-epochs", type=int, default=0,
+                    help="if > 0: every forget train seq is seen exactly this many times, in class-balanced "
+                         "batches; retain batches are class-balanced cyclic draws of the same size")
     ap.add_argument("--lr", type=float, default=1e-5)
     ap.add_argument("--alpha-forget", type=float, default=1.0)
     ap.add_argument("--alpha-retain", type=float, default=1.0)
@@ -83,9 +121,16 @@ def main():
                                                  attn_implementation="sdpa").to(device)
     model.train()
 
-    forget = load_task_split(args.forget, "train")[0]
-    retain = {t: load_task_split(t, "train")[0] for t in args.retain}
+    forget, yf = load_task_split(args.forget, "train")
+    retain = {t: load_task_split(t, "train") for t in args.retain}
     tasks = [args.forget] + args.retain
+    np_rng = np.random.default_rng(args.seed)
+    if args.forget_epochs > 0:
+        f_order = np.concatenate([balanced_epoch_order(yf, np_rng) for _ in range(args.forget_epochs)])
+        args.steps = int(np.ceil(len(f_order) / args.batch_size))
+    else:
+        f_order = None
+    cyclers = {t: BalancedCycler(y, args.seed + 1 + i) for i, (t, (_, y)) in enumerate(retain.items())}
     print(f"[GD] {name} forget={args.forget} ({len(forget)}) retain={list(retain)} steps={args.steps} "
           f"lr={args.lr} af={args.alpha_forget} ar={args.alpha_retain} cap={args.forget_loss_cap}", flush=True)
 
@@ -98,8 +143,13 @@ def main():
     for step in range(1, args.steps + 1):
         opt.zero_grad(set_to_none=True)
         rt = rng.choice(args.retain)
-        L_f = ntp_loss(model, tok, rng.sample(forget, args.batch_size), args.max_length, device)
-        L_r = ntp_loss(model, tok, rng.sample(retain[rt], args.batch_size), args.max_length, device)
+        if f_order is not None:
+            fb = f_order[(step - 1) * args.batch_size: step * args.batch_size]
+        else:
+            fb = np_rng.choice(len(forget), args.batch_size, replace=False)
+        rb = cyclers[rt].take(len(fb))
+        L_f = ntp_loss(model, tok, [forget[i] for i in fb], args.max_length, device)
+        L_r = ntp_loss(model, tok, [retain[rt][0][i] for i in rb], args.max_length, device)
         L_f_eff = torch.clamp(L_f, max=args.forget_loss_cap) if args.forget_loss_cap > 0 else L_f
         loss = -args.alpha_forget * L_f_eff + args.alpha_retain * L_r
         loss.backward()
@@ -114,13 +164,16 @@ def main():
             evals.append({"step": step, **e})
             print(f"[GD] eval step {step}: " + " ".join(f"{k}={v:.4f}" for k, v in e.items()), flush=True)
     elapsed = time.time() - t0
+    retain_passes = {t: c.passes[c.classes[0]] for t, c in cyclers.items()}
+    print(f"[GD] steps={args.steps} forget seqs seen={args.steps * args.batch_size if f_order is None else len(f_order)} "
+          f"retain full passes (class 0)={retain_passes}", flush=True)
 
     run_dir = RUNS_DIR / args.run_name
     (run_dir / "model").mkdir(parents=True, exist_ok=True)
     model.to(torch.bfloat16).save_pretrained(run_dir / "model")
     tok.save_pretrained(run_dir / "model")
     (run_dir / "result.json").write_text(json.dumps(
-        {"args": vars(args), "elapsed_sec": elapsed, "before": before, "after": evals[-1],
+        {"args": vars(args), "elapsed_sec": elapsed, "retain_passes": retain_passes, "before": before, "after": evals[-1],
          "evals": evals, "train_log": log}, indent=2) + "\n")
     print(f"[GD] done in {elapsed:.0f}s; saved {run_dir}", flush=True)
 
