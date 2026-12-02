@@ -20,8 +20,13 @@ from common import FORGET_TASKS, RESULTS_DIR, RETAIN_TASKS, feat_path, linear_pr
 METRICS = ["acc", "macro_f1", "mcc", "auroc", "auprc"]
 
 
-def probe_tag(tag: str, tasks: list[str]) -> pd.DataFrame:
+def probe_tag(tag: str, tasks: list[str], overwrite: bool = False) -> pd.DataFrame:
     out = RESULTS_DIR / f"probe_{tag}.csv"
+    if out.exists() and not overwrite:
+        df = pd.read_csv(out)
+        if set(tasks) <= set(df.task):
+            print(f"[probe] {tag}: reusing {out.name}", flush=True)
+            return df[df.task.isin(tasks)]
     rows = []
     for task in tasks:
         if not feat_path(tag, task, "test").exists():
@@ -61,10 +66,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tags", nargs="+", required=True)
     ap.add_argument("--tasks", nargs="*", default=FORGET_TASKS + RETAIN_TASKS)
+    ap.add_argument("--out", default="PROBE_AUROC.md", help="markdown file name under results/")
+    ap.add_argument("--overwrite", action="store_true", help="re-probe even if results/probe_<tag>.csv exists")
     args = ap.parse_args()
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    df = pd.concat([probe_tag(t, args.tasks) for t in args.tags], ignore_index=True)
+    df = pd.concat([probe_tag(t, args.tasks, args.overwrite) for t in args.tags], ignore_index=True)
     md = ["# Per-layer linear-probe test AUROC", "",
           "Frozen mean-pooled features, L2 logistic regression (L2 picked on dev macro-F1). "
           "Layer 0 = token embeddings; layer i = output of block i (last has final RMSNorm). "
@@ -80,8 +87,11 @@ def main():
             pre = tag.split("_randinit")[0]
             if pre in pivs:
                 md += [f"## {pre} minus {tag} (pretraining gain)", ""] + table(pivs[pre] - pivs[tag], signed=True) + [""]
-    (RESULTS_DIR / "PROBE_AUROC.md").write_text("\n".join(md))
-    print(f"wrote {RESULTS_DIR / 'PROBE_AUROC.md'}", flush=True)
+    if len(args.tags) == 2 and not any("_randinit" in t for t in args.tags):
+        a, b = args.tags
+        md += [f"## {b} minus {a}", ""] + table(pivs[b] - pivs[a], signed=True) + [""]
+    (RESULTS_DIR / args.out).write_text("\n".join(md))
+    print(f"wrote {RESULTS_DIR / args.out}", flush=True)
 
 
 if __name__ == "__main__":

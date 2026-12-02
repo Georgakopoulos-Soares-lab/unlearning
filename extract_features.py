@@ -10,6 +10,7 @@ For every task/split, saves features/<tag>/<task>_<split>.npz with
 Usage:
     python extract_features.py --model 100M
     python extract_features.py --model 500M --random-init --seed 0
+    python extract_features.py --model 100M --checkpoint runs/gd_100M_phage/model --tag gd_100M_phage
     python extract_features.py --model 4B --layers 0,4,8,12,16,20,24 --batch-size 4
 """
 from __future__ import annotations
@@ -25,8 +26,8 @@ from common import (FORGET_TASKS, MODELS, RETAIN_TASKS, SPLITS, feat_path, load_
                     model_tag, stratified_subsample)
 
 
-def load_model(size: str, random_init: bool, seed: int, device: str):
-    name = MODELS[size]
+def load_model(size: str, random_init: bool, seed: int, device: str, checkpoint: str | None = None):
+    name = checkpoint or MODELS[size]
     tok = AutoTokenizer.from_pretrained(name, trust_remote_code=True)
     tok.padding_side = "right"
     kw = dict(dtype=torch.bfloat16, attn_implementation="sdpa")
@@ -63,6 +64,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", required=True, choices=list(MODELS))
     ap.add_argument("--random-init", action="store_true")
+    ap.add_argument("--checkpoint", help="local save_pretrained dir (e.g. runs/<run>/model); needs --tag")
+    ap.add_argument("--tag", help="feature dir name (default derived from --model)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--tasks", nargs="*", default=FORGET_TASKS + RETAIN_TASKS)
     ap.add_argument("--layers", default="all", help="comma list of hidden_state indices, or 'all'")
@@ -73,8 +76,8 @@ def main():
     args = ap.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    tag = model_tag(args.model, args.random_init, args.seed)
-    tok, model = load_model(args.model, args.random_init, args.seed, device)
+    tag = args.tag or model_tag(args.model, args.random_init, args.seed)
+    tok, model = load_model(args.model, args.random_init, args.seed, device, args.checkpoint)
     n_hs = model.config.num_hidden_layers + 1
     layers = list(range(n_hs)) if args.layers == "all" else [int(x) for x in args.layers.split(",")]
     print(f"[extract] {tag} on {device}; layers={layers}", flush=True)
