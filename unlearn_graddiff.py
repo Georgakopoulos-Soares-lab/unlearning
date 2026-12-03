@@ -127,6 +127,10 @@ def main():
     ap.add_argument("--max-length", type=int, default=2048)
     ap.add_argument("--grad-clip", type=float, default=1.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--train-embeddings", action="store_true",
+                    help="also update the token-embedding table (default: frozen)")
+    ap.add_argument("--train-lm-head", action="store_true", default=True,
+                    help="update lm_head (default: yes -- the LM objective acts through it)")
     args = ap.parse_args()
 
     torch.manual_seed(args.seed)
@@ -157,7 +161,11 @@ def main():
     before = eval_ntp(model, tok, tasks, args, device)
     print("[GD] before dev CE: " + " ".join(f"{k}={v:.4f}" for k, v in before.items()), flush=True)
 
-    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=0.0)
+    model.model.embed_tokens.weight.requires_grad_(args.train_embeddings)
+    trainable = [q for q in model.parameters() if q.requires_grad]
+    print(f"[GD] embeddings {'trainable' if args.train_embeddings else 'FROZEN'}; "
+          f"{sum(q.numel() for q in trainable):,} trainable params", flush=True)
+    opt = torch.optim.AdamW(trainable, lr=args.lr, weight_decay=0.0)
     log, evals = [], [{"step": 0, **before}]
     t0 = time.time()
     for step in range(1, args.steps + 1):
@@ -178,7 +186,7 @@ def main():
             loss = -args.alpha_forget * L_f_eff + args.alpha_retain * L_r
         loss.backward()
         if args.grad_clip > 0:
-            torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
+            torch.nn.utils.clip_grad_norm_(trainable, args.grad_clip)
         opt.step()
         if step == 1 or step % 25 == 0:
             log.append({"step": step, "retain_task": rt, "L_forget": L_f.item(), "L_retain": L_r.item()})
