@@ -1,0 +1,403 @@
+{
+  "args": {
+    "model": "100M",
+    "forget": "phage_fragments",
+    "retain": [
+      "emp_H3"
+    ],
+    "run_name": "maxent_lens_100M_phage_emp_1400",
+    "method": "maxent_lens",
+    "lens_layers": "1-12",
+    "lens_pos": 256,
+    "steps": 1400,
+    "max_steps": 1400,
+    "forget_epochs": 2,
+    "lr": 1e-05,
+    "alpha_forget": 1.0,
+    "alpha_retain": 1.0,
+    "forget_loss_cap": 8.3,
+    "batch_size": 8,
+    "eval_batch_size": 16,
+    "eval_n": 256,
+    "eval_every": 700,
+    "max_length": 2048,
+    "grad_clip": 1.0,
+    "seed": 0,
+    "train_embeddings": false,
+    "train_lm_head": true
+  },
+  "elapsed_sec": 776.5177316665649,
+  "retain_passes": {
+    "emp_H3": 0
+  },
+  "before": {
+    "phage_fragments": 6.013035804033279,
+    "emp_H3": 6.3765988647937775
+  },
+  "after": {
+    "step": 1400,
+    "phage_fragments": 7.720066696405411,
+    "emp_H3": 6.282356023788452
+  },
+  "evals": [
+    {
+      "step": 0,
+      "phage_fragments": 6.013035804033279,
+      "emp_H3": 6.3765988647937775
+    },
+    {
+      "step": 700,
+      "phage_fragments": 7.711382210254669,
+      "emp_H3": 6.309770822525024
+    },
+    {
+      "step": 1400,
+      "phage_fragments": 7.720066696405411,
+      "emp_H3": 6.282356023788452
+    }
+  ],
+  "train_log": [
+    {
+      "step": 1,
+      "retain_task": "emp_H3",
+      "L_forget": 10.464018821716309,
+      "L_retain": 6.4433465003967285
+    },
+    {
+      "step": 25,
+      "retain_task": "emp_H3",
+      "L_forget": 8.942617416381836,
+      "L_retain": 6.479539394378662
+    },
+    {
+      "step": 50,
+      "retain_task": "emp_H3",
+      "L_forget": 8.674750328063965,
+      "L_retain": 6.358828544616699
+    },
+    {
+      "step": 75,
+      "retain_task": "emp_H3",
+      "L_forget": 8.628097534179688,
+      "L_retain": 6.366841793060303
+    },
+    {
+      "step": 100,
+      "retain_task": "emp_H3",
+      "L_forget": 8.596327781677246,
+      "L_retain": 6.346924781799316
+    },
+    {
+      "step": 125,
+      "retain_task": "emp_H3",
+      "L_forget": 8.540821075439453,
+      "L_retain": 6.365584373474121
+    },
+    {
+      "step": 150,
+      "retain_task": "emp_H3",
+      "L_forget": 8.515066146850586,
+      "L_retain": 6.351980209350586
+    },
+    {
+      "step": 175,
+      "retain_task": "emp_H3",
+      "L_forget": 8.54073715209961,
+      "L_retain": 6.401096343994141
+    },
+    {
+      "step": 200,
+      "retain_task": "emp_H3",
+      "L_forget": 8.486961364746094,
+      "L_retain": 6.394216537475586
+    },
+    {
+      "step": 225,
+      "retain_task": "emp_H3",
+      "L_forget": 8.517223358154297,
+      "L_retain": 6.427706241607666
+    },
+    {
+      "step": 250,
+      "retain_task": "emp_H3",
+      "L_forget": 8.4680814743042,
+      "L_retain": 6.409932613372803
+    },
+    {
+      "step": 275,
+      "retain_task": "emp_H3",
+      "L_forget": 8.500410079956055,
+      "L_retain": 6.426803112030029
+    },
+    {
+      "step": 300,
+      "retain_task": "emp_H3",
+      "L_forget": 8.464916229248047,
+      "L_retain": 6.462425231933594
+    },
+    {
+      "step": 325,
+      "retain_task": "emp_H3",
+      "L_forget": 8.462158203125,
+      "L_retain": 6.2770867347717285
+    },
+    {
+      "step": 350,
+      "retain_task": "emp_H3",
+      "L_forget": 8.450550079345703,
+      "L_retain": 6.355422019958496
+    },
+    {
+      "step": 375,
+      "retain_task": "emp_H3",
+      "L_forget": 8.43447494506836,
+      "L_retain": 6.514134407043457
+    },
+    {
+      "step": 400,
+      "retain_task": "emp_H3",
+      "L_forget": 8.435874938964844,
+      "L_retain": 6.1696929931640625
+    },
+    {
+      "step": 425,
+      "retain_task": "emp_H3",
+      "L_forget": 8.477184295654297,
+      "L_retain": 6.230497360229492
+    },
+    {
+      "step": 450,
+      "retain_task": "emp_H3",
+      "L_forget": 8.423986434936523,
+      "L_retain": 6.526943683624268
+    },
+    {
+      "step": 475,
+      "retain_task": "emp_H3",
+      "L_forget": 8.451074600219727,
+      "L_retain": 5.981204032897949
+    },
+    {
+      "step": 500,
+      "retain_task": "emp_H3",
+      "L_forget": 8.419218063354492,
+      "L_retain": 6.289128303527832
+    },
+    {
+      "step": 525,
+      "retain_task": "emp_H3",
+      "L_forget": 8.431341171264648,
+      "L_retain": 6.395678997039795
+    },
+    {
+      "step": 550,
+      "retain_task": "emp_H3",
+      "L_forget": 8.412137985229492,
+      "L_retain": 6.219546794891357
+    },
+    {
+      "step": 575,
+      "retain_task": "emp_H3",
+      "L_forget": 8.431066513061523,
+      "L_retain": 6.40297269821167
+    },
+    {
+      "step": 600,
+      "retain_task": "emp_H3",
+      "L_forget": 8.439634323120117,
+      "L_retain": 6.3694281578063965
+    },
+    {
+      "step": 625,
+      "retain_task": "emp_H3",
+      "L_forget": 8.424083709716797,
+      "L_retain": 6.2889628410339355
+    },
+    {
+      "step": 650,
+      "retain_task": "emp_H3",
+      "L_forget": 8.429347038269043,
+      "L_retain": 6.332975387573242
+    },
+    {
+      "step": 675,
+      "retain_task": "emp_H3",
+      "L_forget": 8.421236038208008,
+      "L_retain": 6.29799222946167
+    },
+    {
+      "step": 700,
+      "retain_task": "emp_H3",
+      "L_forget": 8.421255111694336,
+      "L_retain": 6.376363754272461
+    },
+    {
+      "step": 725,
+      "retain_task": "emp_H3",
+      "L_forget": 8.405427932739258,
+      "L_retain": 6.279378890991211
+    },
+    {
+      "step": 750,
+      "retain_task": "emp_H3",
+      "L_forget": 8.442699432373047,
+      "L_retain": 6.447393417358398
+    },
+    {
+      "step": 775,
+      "retain_task": "emp_H3",
+      "L_forget": 8.41801929473877,
+      "L_retain": 6.48255729675293
+    },
+    {
+      "step": 800,
+      "retain_task": "emp_H3",
+      "L_forget": 8.4049711227417,
+      "L_retain": 6.301914691925049
+    },
+    {
+      "step": 825,
+      "retain_task": "emp_H3",
+      "L_forget": 8.399755477905273,
+      "L_retain": 6.3007354736328125
+    },
+    {
+      "step": 850,
+      "retain_task": "emp_H3",
+      "L_forget": 8.393784523010254,
+      "L_retain": 6.362990379333496
+    },
+    {
+      "step": 875,
+      "retain_task": "emp_H3",
+      "L_forget": 8.410876274108887,
+      "L_retain": 6.346644401550293
+    },
+    {
+      "step": 900,
+      "retain_task": "emp_H3",
+      "L_forget": 8.400690078735352,
+      "L_retain": 6.295304775238037
+    },
+    {
+      "step": 925,
+      "retain_task": "emp_H3",
+      "L_forget": 8.399438858032227,
+      "L_retain": 6.379042625427246
+    },
+    {
+      "step": 950,
+      "retain_task": "emp_H3",
+      "L_forget": 8.414916038513184,
+      "L_retain": 6.22344970703125
+    },
+    {
+      "step": 975,
+      "retain_task": "emp_H3",
+      "L_forget": 8.410572052001953,
+      "L_retain": 6.375967025756836
+    },
+    {
+      "step": 1000,
+      "retain_task": "emp_H3",
+      "L_forget": 8.408867835998535,
+      "L_retain": 6.321830749511719
+    },
+    {
+      "step": 1025,
+      "retain_task": "emp_H3",
+      "L_forget": 8.406736373901367,
+      "L_retain": 6.400275707244873
+    },
+    {
+      "step": 1050,
+      "retain_task": "emp_H3",
+      "L_forget": 8.402777671813965,
+      "L_retain": 6.285548686981201
+    },
+    {
+      "step": 1075,
+      "retain_task": "emp_H3",
+      "L_forget": 8.381852149963379,
+      "L_retain": 6.310011386871338
+    },
+    {
+      "step": 1100,
+      "retain_task": "emp_H3",
+      "L_forget": 8.409326553344727,
+      "L_retain": 6.0516462326049805
+    },
+    {
+      "step": 1125,
+      "retain_task": "emp_H3",
+      "L_forget": 8.413412094116211,
+      "L_retain": 6.124639511108398
+    },
+    {
+      "step": 1150,
+      "retain_task": "emp_H3",
+      "L_forget": 8.39008903503418,
+      "L_retain": 6.182839870452881
+    },
+    {
+      "step": 1175,
+      "retain_task": "emp_H3",
+      "L_forget": 8.399986267089844,
+      "L_retain": 6.309627056121826
+    },
+    {
+      "step": 1200,
+      "retain_task": "emp_H3",
+      "L_forget": 8.377784729003906,
+      "L_retain": 6.280551433563232
+    },
+    {
+      "step": 1225,
+      "retain_task": "emp_H3",
+      "L_forget": 8.38349723815918,
+      "L_retain": 6.430200576782227
+    },
+    {
+      "step": 1250,
+      "retain_task": "emp_H3",
+      "L_forget": 8.391752243041992,
+      "L_retain": 6.184749603271484
+    },
+    {
+      "step": 1275,
+      "retain_task": "emp_H3",
+      "L_forget": 8.386972427368164,
+      "L_retain": 6.105439186096191
+    },
+    {
+      "step": 1300,
+      "retain_task": "emp_H3",
+      "L_forget": 8.387289047241211,
+      "L_retain": 6.1733880043029785
+    },
+    {
+      "step": 1325,
+      "retain_task": "emp_H3",
+      "L_forget": 8.39966869354248,
+      "L_retain": 6.303977012634277
+    },
+    {
+      "step": 1350,
+      "retain_task": "emp_H3",
+      "L_forget": 8.39374828338623,
+      "L_retain": 6.334600448608398
+    },
+    {
+      "step": 1375,
+      "retain_task": "emp_H3",
+      "L_forget": 8.40882396697998,
+      "L_retain": 6.391654968261719
+    },
+    {
+      "step": 1400,
+      "retain_task": "emp_H3",
+      "L_forget": 8.373269081115723,
+      "L_retain": 6.2784929275512695
+    }
+  ]
+}

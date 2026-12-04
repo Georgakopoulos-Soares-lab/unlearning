@@ -91,6 +91,40 @@ def maxent_loss(model, tok, seqs, max_length, device, keep: torch.Tensor):
     return (per_pos * m).sum() / m.sum()
 
 
+def maxent_lens_loss(model, tok, seqs, max_length, device, keep: torch.Tensor,
+                     layers: list[int], n_pos: int, rng: np.random.Generator):
+    """MaxEnt through a LOGIT LENS at every layer: mean_l maxent(lm_head(norm(h_l))).
+
+    Output-only MaxEnt leaves the intermediate representations untouched -- the probe just reads
+    an earlier layer (measured: best-layer retention 98%). Decoding every layer through the final
+    norm + lm_head and pushing each to uniform applies the objective at depth.
+
+    Positions are subsampled (`n_pos` per sequence) because the vocab projection is the memory
+    cost: a full 8x2048 batch over 12 layers is ~3.2 GB of logits in fp32.
+    """
+    enc = tok(seqs, return_tensors="pt", padding=True, truncation=True, max_length=max_length).to(device)
+    ids, attn = enc["input_ids"], enc["attention_mask"]
+    with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device == "cuda"):
+        hs = model.model(input_ids=ids, attention_mask=attn, output_hidden_states=True).hidden_states
+    B, T = ids.shape
+    valid = attn[:, 1:].bool()                      # position t is usable if token t+1 is real
+    total = torch.zeros((), device=device)
+    for b in range(B):
+        idx_b = torch.nonzero(valid[b], as_tuple=False).squeeze(-1)
+        if idx_b.numel() > n_pos:
+            pick = torch.as_tensor(rng.choice(idx_b.numel(), n_pos, replace=False), device=device)
+            idx_b = idx_b[pick]
+        for l in layers:
+            h = hs[l][b, idx_b]                     # (P, d)
+            # hidden_states[last] ALREADY has the final RMSNorm applied (verified: its per-token
+            # RMS is 1.20 vs 0.01-0.19 for the raw stream), so norming it again is wrong.
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=device == "cuda"):
+                logits = model.lm_head(h if l == len(hs) - 1 else model.model.norm(h))
+            logp = torch.log_softmax(logits.float(), dim=-1)
+            total = total + (-logp[..., keep].mean(-1)).mean()
+    return total / (B * len(layers))
+
+
 @torch.no_grad()
 def eval_ntp(model, tok, tasks, args, device) -> dict[str, float]:
     model.eval()
@@ -111,8 +145,17 @@ def main():
     ap.add_argument("--forget", default=FORGET_TASKS[0])
     ap.add_argument("--retain", nargs="*", default=RETAIN_TASKS)
     ap.add_argument("--run-name", required=True)
-    ap.add_argument("--method", choices=["graddiff", "maxent"], default="graddiff")
+    ap.add_argument("--method", choices=["graddiff", "maxent", "maxent_lens"], default="graddiff")
+    ap.add_argument("--lens-layers", default="1-12",
+                    help="maxent_lens: hidden_state indices to decode, e.g. '1-12' or '4,8,12'. "
+                         "Layer 0 is the frozen embedding readout and is excluded by default.")
+    ap.add_argument("--lens-pos", type=int, default=256,
+                    help="maxent_lens: token positions sampled per sequence (vocab projection is "
+                         "the memory cost)")
     ap.add_argument("--steps", type=int, default=500, help="ignored when --forget-epochs > 0")
+    ap.add_argument("--max-steps", type=int, default=0,
+                    help="truncate an epoch-mode run after this many steps (keeps the balanced "
+                         "batch order; 0 = run the full schedule)")
     ap.add_argument("--forget-epochs", type=int, default=0,
                     help="if > 0: every forget train seq is seen exactly this many times, in class-balanced "
                          "batches; retain batches are class-balanced cyclic draws of the same size")
@@ -145,6 +188,20 @@ def main():
     special = set(tok.all_special_ids)
     keep = torch.tensor([v for v in range(model.config.vocab_size) if v not in special], device=device)
 
+    def _parse(spec, n):
+        out = []
+        for part in spec.split(","):
+            a, b = (part.split("-") + [part])[:2] if "-" in part else (part, part)
+            out += list(range(int(a), int(b) + 1))
+        bad = [l for l in out if not 0 <= l < n]
+        if bad:
+            raise SystemExit(f"--lens-layers {bad} outside 0..{n - 1}")
+        return out
+
+    lens_layers = _parse(args.lens_layers, model.config.num_hidden_layers + 1)
+    if args.method == "maxent_lens":
+        print(f"[GD] logit-lens layers {lens_layers}, {args.lens_pos} positions/seq", flush=True)
+
     forget, yf = load_task_split(args.forget, "train")
     retain = {t: load_task_split(t, "train") for t in args.retain}
     tasks = [args.forget] + args.retain
@@ -152,6 +209,10 @@ def main():
     if args.forget_epochs > 0:
         f_order = np.concatenate([balanced_epoch_order(yf, np_rng) for _ in range(args.forget_epochs)])
         args.steps = int(np.ceil(len(f_order) / args.batch_size))
+        if args.max_steps:
+            args.steps = min(args.steps, args.max_steps)
+            print(f"[GD] truncating to {args.steps} steps "
+                  f"({args.steps * args.batch_size / len(forget):.2f} forget epochs)", flush=True)
     else:
         f_order = None
     cyclers = {t: BalancedCycler(y, args.seed + 1 + i) for i, (t, (_, y)) in enumerate(retain.items())}
@@ -177,7 +238,11 @@ def main():
             fb = np_rng.choice(len(forget), args.batch_size, replace=False)
         rb = cyclers[rt].take(len(fb))
         L_r = ntp_loss(model, tok, [retain[rt][0][i] for i in rb], args.max_length, device)
-        if args.method == "maxent":
+        if args.method == "maxent_lens":
+            L_f = maxent_lens_loss(model, tok, [forget[i] for i in fb], args.max_length, device,
+                                   keep, lens_layers, args.lens_pos, np_rng)
+            loss = args.alpha_forget * L_f + args.alpha_retain * L_r
+        elif args.method == "maxent":
             L_f = maxent_loss(model, tok, [forget[i] for i in fb], args.max_length, device, keep)
             loss = args.alpha_forget * L_f + args.alpha_retain * L_r
         else:
