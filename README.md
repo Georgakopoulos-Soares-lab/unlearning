@@ -13,7 +13,7 @@ are re-trained on the erased features.
 | Random-init control | Same config, weights from `from_config` (seed 0). Cross-checks that forget-set signal comes from pretraining. |
 | Forget sets | `phage_fragments` (GUE, binary, 4000 bp). The second forget set is TBD: add with `prepare_data.py --add NAME=PATH`, then put NAME in `FORGET_TASKS` in `common.py`. |
 | Retain sets | `emp_H3`, `splice_reconstructed` (3-class), `prom_300_all` (kept); `prom_300_tata` (replaces prom_core_all); `nt_H3K9me3` (NT-revised H3K9me3, replaces human_tf_0). `mouse_0` is removed. |
-| Features | Mean over non-pad tokens of every HF `hidden_states` entry. Index 0 is the embeddings and i is the output of block i; the last index has the final RMSNorm applied. bf16 forward, fp16 storage. |
+| Features | Mean over non-pad tokens of every HF `hidden_states` entry, i.e. the residual stream AFTER the residual additions. HF appends the stream before each block, so index 0 is the embeddings and index i (1..n-1) is the INPUT to block i = the output of block i-1; the last index is RMSNorm(output of the final block), and that block's raw output never appears. Verified by per-token RMS (0.01-0.19 for indices 0-11 vs 1.20 at index 12). bf16 forward, fp16 storage. |
 | Train cap | Stratified 20k rows per task train split (`--train-max`). Dev and test are used in full. |
 | NT H3K9me3 | Has only train/test upstream, so a stratified 10% of train (seed 0) becomes dev: 24,694 / 2,744 / 850. |
 | Erasure | Closed-form LEACE (float64, ridge 1e-6), iterated up to 5 rounds until forget dev acc ≤ majority + 0.02. |
