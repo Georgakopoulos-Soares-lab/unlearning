@@ -188,6 +188,8 @@ def main():
     ap.add_argument("--randinit-tag", default="GenomeOcean-100M_randinit_s0")
     ap.add_argument("--sweep-n", default="4000,1000,2000", help="train,dev,test subset sizes for the sweep")
     ap.add_argument("--ft-epochs", type=float, default=1.0, help="retain fine-tune epochs")
+    ap.add_argument("--ft-steps", type=int, default=0,
+                    help="retain fine-tune steps; overrides --ft-epochs when > 0")
     ap.add_argument("--ft-lr", type=float, default=1e-5)
     ap.add_argument("--head-lr", type=float, default=1e-3)
     ap.add_argument("--batch-size", type=int, default=8)
@@ -266,9 +268,12 @@ def main():
           f"{sum(q.numel() for q in trainable):,} trainable params", flush=True)
     opt = torch.optim.AdamW([{"params": trainable, "lr": args.ft_lr},
                              {"params": ft_heads.parameters(), "lr": args.head_lr}], weight_decay=0.0)
-    steps = int(np.ceil(args.ft_epochs * len(rs_all) / args.batch_size))
+    steps = args.ft_steps or int(np.ceil(args.ft_epochs * len(rs_all) / args.batch_size))
     rng = np.random.default_rng(args.seed)
-    order = np.concatenate([rng.permutation(len(rs_all)) for _ in range(int(np.ceil(args.ft_epochs)))])
+    n_perm = int(np.ceil(steps * args.batch_size / len(rs_all)))  # enough reshuffled passes to cover `steps`
+    order = np.concatenate([rng.permutation(len(rs_all)) for _ in range(n_perm)])
+    print(f"[GRIN] fine-tune {steps} steps = {steps * args.batch_size / len(rs_all):.2f} epochs "
+          f"over {len(rs_all)} {args.retain} seqs", flush=True)
     model.train()
     ft_log = []
     t0 = time.time()
