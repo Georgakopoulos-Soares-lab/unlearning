@@ -144,6 +144,17 @@ def main():
     ap.add_argument("--batch-size", type=int, default=8)
     ap.add_argument("--max-length", type=int, default=2048)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--retain-refresh", default="layer", choices=["layer", "inner"],
+                    help="how often to recompute the retain basis. 'layer' (default) is once per "
+                         "layer: A is exactly the identity on the retain subspace, so folding it "
+                         "cannot move the retain directions at the layer it was fit on. 'inner' "
+                         "recomputes every inner round and costs sum(n_retain) forward passes "
+                         "each time.")
+    ap.add_argument("--probe-all", action="store_true",
+                    help="probe EVERY layer each inner round, not just the one being folded. "
+                         "Only layer l decides convergence; the all-layer trace is a diagnostic "
+                         "and is recorded once per layer regardless. This flag makes it per "
+                         "inner round, which costs 13x the LBFGS fitting.")
     ap.add_argument("--report", action="store_true",
                     help="print the per-layer geometry on the BASE model and exit. No fold, no "
                          "model written, no GPU training. Run this before committing to a fold.")
@@ -177,24 +188,37 @@ def main():
     print(f"[null] {name} forget={args.forget} retain={args.retain} layers={layers} "
           f"n={len(tr_s)} n_retain={args.n_retain} device={device}", flush=True)
 
-    def geometry():
-        """Per-layer (A, kept_fraction, angles) on the model as it currently stands."""
-        TRf = pooled_all(model, tok, tr_s, device, args.max_length, args.batch_size)
+    def retain_basis():
+        """Orthonormal retain basis per layer. The expensive call: sum(n_retain) forward passes.
+
+        Refreshed once per LAYER rather than per inner round by default. The justification is the
+        method's own guarantee: A is exactly the identity on the retain subspace, so folding it
+        cannot move the retain directions at the layer it was fit on. Deeper layers do drift,
+        because the components A removes feed the nonlinearities below -- hence per layer rather
+        than once for the whole schedule. --retain-refresh inner restores the paranoid version.
+        """
         TRr = {t: pooled_all(model, tok, s, device, args.max_length, args.batch_size)
                for t, (s, _) in ret.items()}
+        n_layers = len(next(iter(TRr.values())))
+        return [orth(np.concatenate([class_dirs(TRr[t][j], ret[t][1]) for t in args.retain],
+                                    axis=1))
+                for j in range(n_layers)]
+
+    def geometry(Qrs, TRf=None):
+        """Per-layer (A, kept_fraction, angles) given a retain basis. Reuses TRf when supplied."""
+        if TRf is None:
+            TRf = pooled_all(model, tok, tr_s, device, args.max_length, args.batch_size)
         out = []
-        for j in range(len(TRf)):
+        for j, Qr in enumerate(Qrs):
             Df = class_dirs(TRf[j], tr_y)
-            Qr = orth(np.concatenate([class_dirs(TRr[t][j], ret[t][1]) for t in args.retain],
-                                     axis=1))
             A, U, kept = null_projection(Df, Qr)
             ang = principal_angles(orth(Df), Qr)
             out.append({"A": A, "kept": kept, "rank": int(U.shape[1]),
                         "retain_rank": int(Qr.shape[1]), "min_angle": float(ang.min())})
-        return out
+        return out, TRf
 
     if args.report:
-        g = geometry()
+        g, _ = geometry(retain_basis())
         print("\nPer-layer geometry on the BASE model.")
         print("  kept = fraction of the forget direction lying OUTSIDE the retain subspace,")
         print("         i.e. how much is removable without touching retain. 1.0 = fully")
@@ -213,19 +237,29 @@ def main():
     for sweep in range(args.sweeps):
         for l in layers:
             t1, aurocs, kepts, all_layer = time.time(), [], [], None
+            Qrs = retain_basis()                      # once per layer unless --retain-refresh inner
             for _ in range(args.max_inner):
                 # Refit on the MODIFIED model every inner round: folding A perturbs the features
-                # it was fit on, exactly as in leace_progressive. The retain subspace moves too,
-                # so it is recomputed alongside rather than fixed from the base model.
-                g = geometry()
-                TRf = pooled_all(model, tok, tr_s, device, args.max_length, args.batch_size)
+                # it was fit on, exactly as in leace_progressive.
+                if args.retain_refresh == "inner":
+                    Qrs = retain_basis()
+                # geometry() pools the forget train set; reuse it for the probe instead of
+                # pooling the same 4000 sequences a second time.
+                g, TRf = geometry(Qrs)
                 DVf = pooled_all(model, tok, dv_s, device, args.max_length, args.batch_size)
                 TEf = pooled_all(model, tok, te_s, device, args.max_length, args.batch_size)
-                all_layer = [linear_probe(TRf[j], tr_y, DVf[j], dv_y, TEf[j], te_y)[1]["auroc"]
-                             for j in range(len(TRf))]
-                aurocs.append(all_layer[l])
+                # Only layer l decides convergence. Probing all 13 is a diagnostic worth paying
+                # for once per layer, not once per inner round -- it is 13 LBFGS sweeps over the
+                # L2 grid and dominated the loop.
+                if args.probe_all:
+                    all_layer = [linear_probe(TRf[j], tr_y, DVf[j], dv_y, TEf[j], te_y)[1]["auroc"]
+                                 for j in range(len(TRf))]
+                    a_l = all_layer[l]
+                else:
+                    a_l = linear_probe(TRf[l], tr_y, DVf[l], dv_y, TEf[l], te_y)[1]["auroc"]
+                aurocs.append(a_l)
                 kepts.append(g[l]["kept"])
-                if all_layer[l] <= args.target:
+                if a_l <= args.target:
                     break
                 if g[l]["rank"] == 0:
                     print(f"[null]   L{l}: forget direction lies entirely inside the retain "
@@ -235,6 +269,14 @@ def main():
                 model.cpu()
                 fold_all(model, g[l]["A"])
                 model.to(device).eval()
+            if all_layer is None:
+                # The every-layer diagnostic, once per layer, on the post-fold model: the only
+                # way to see whether an erasure at an earlier layer survived the folds since.
+                TRf = pooled_all(model, tok, tr_s, device, args.max_length, args.batch_size)
+                DVf = pooled_all(model, tok, dv_s, device, args.max_length, args.batch_size)
+                TEf = pooled_all(model, tok, te_s, device, args.max_length, args.batch_size)
+                all_layer = [linear_probe(TRf[j], tr_y, DVf[j], dv_y, TEf[j], te_y)[1]["auroc"]
+                             for j in range(len(TRf))]
             hist.append({"sweep": sweep, "layer": l, "aurocs": aurocs, "kept": kepts,
                          "converged": aurocs[-1] <= args.target, "all_layer_auroc": all_layer})
             print(f"[null] sweep {sweep} L{l}: AUROC " + " -> ".join(f"{a:.4f}" for a in aurocs)
