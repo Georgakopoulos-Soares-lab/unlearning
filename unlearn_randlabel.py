@@ -213,6 +213,8 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--train-embeddings", action="store_true")
     args = ap.parse_args()
+    from common import record_provenance      # every invocation, every hyperparameter
+    record_provenance("unlearn_randlabel.py", args)
 
     torch.manual_seed(args.seed)
     rng = random.Random(args.seed)

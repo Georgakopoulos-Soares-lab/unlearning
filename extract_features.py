@@ -74,6 +74,8 @@ def main():
     ap.add_argument("--max-length", type=int, default=2048, help="max tokens per sequence")
     ap.add_argument("--overwrite", action="store_true")
     args = ap.parse_args()
+    from common import record_provenance      # every invocation, every hyperparameter
+    record_provenance("extract_features.py", args)
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     tag = args.tag or model_tag(args.model, args.random_init, args.seed)

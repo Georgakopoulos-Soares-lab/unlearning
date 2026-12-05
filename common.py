@@ -229,3 +229,53 @@ def mlp_probe(Xtr, ytr, Xdv, ydv, Xte, yte, hidden: int = 256, epochs: int = 100
     net.eval()
     with torch.no_grad():
         return metrics(yte, torch.softmax(net(Xte_t), 1).cpu().numpy())
+
+
+# ---------------------------------------------------------------------------
+# Provenance
+# ---------------------------------------------------------------------------
+# Every script records its full argument set here. The motivation is concrete: leace_progressive
+# writes progressive_info.json into --out, which is runs/<tag>/model/, and runs/*/model/ is
+# gitignored -- so the hyperparameters of the stage-1 checkpoint the whole lp_distill line is
+# built on survived only because that directory happened not to be deleted. features/ and logs/
+# are gitignored too. results/ is NOT, so the record goes here and is committed with the results
+# it explains.
+#
+# Append-only JSONL: one object per invocation, never rewritten, so a run's parameters cannot be
+# silently replaced by a later run of the same tag the way probe_<tag>.csv can be.
+
+PROVENANCE = RESULTS_DIR / "PROVENANCE.jsonl"
+
+
+def record_provenance(script: str, args, extra: dict | None = None) -> None:
+    """Append this invocation's full parameter set to results/PROVENANCE.jsonl.
+
+    `args` may be an argparse.Namespace or a plain dict. Never raises: provenance logging must not
+    be able to kill a run that has already done hours of GPU work.
+    """
+    import datetime as _dt
+    import json as _json
+    import socket as _socket
+    import subprocess as _sp
+
+    try:
+        payload = dict(vars(args)) if hasattr(args, "__dict__") else dict(args)
+        try:
+            commit = _sp.run(["git", "rev-parse", "--short", "HEAD"], cwd=str(HERE),
+                             capture_output=True, text=True, timeout=5).stdout.strip() or None
+        except Exception:
+            commit = None
+        rec = {
+            "utc": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds"),
+            "script": script,
+            "host": _socket.gethostname(),
+            "git": commit,
+            "args": payload,
+        }
+        if extra:
+            rec["extra"] = extra
+        RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+        with PROVENANCE.open("a") as fh:
+            fh.write(_json.dumps(rec, default=str) + "\n")
+    except Exception as e:                                   # never fatal
+        print(f"[provenance] WARNING could not record: {e}", flush=True)

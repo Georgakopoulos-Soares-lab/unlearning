@@ -111,6 +111,8 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
+    from common import record_provenance      # every invocation, every hyperparameter
+    record_provenance("leace_progressive.py", args)
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     name = MODELS[args.model]

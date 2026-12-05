@@ -175,6 +175,8 @@ def main():
     ap.add_argument("--train-lm-head", action="store_true", default=True,
                     help="update lm_head (default: yes -- the LM objective acts through it)")
     args = ap.parse_args()
+    from common import record_provenance      # every invocation, every hyperparameter
+    record_provenance("unlearn_graddiff.py", args)
 
     torch.manual_seed(args.seed)
     rng = random.Random(args.seed)

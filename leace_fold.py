@@ -130,6 +130,8 @@ def main():
     ap.add_argument("--verify", action="store_true", help="check the folded forward pass matches the wrapper")
     ap.add_argument("--verify-n", type=int, default=16)
     args = ap.parse_args()
+    from common import record_provenance      # every invocation, every hyperparameter
+    record_provenance("leace_fold.py", args)
 
     name = MODELS[args.model]
     tag = args.tag or f"GenomeOcean-{args.model}"

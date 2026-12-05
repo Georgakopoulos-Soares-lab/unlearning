@@ -69,6 +69,8 @@ def main():
     ap.add_argument("--out", default="PROBE_AUROC.md", help="markdown file name under results/")
     ap.add_argument("--overwrite", action="store_true", help="re-probe even if results/probe_<tag>.csv exists")
     args = ap.parse_args()
+    from common import record_provenance      # every invocation, every hyperparameter
+    record_provenance("probe_layers.py", args)
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
     df = pd.concat([probe_tag(t, args.tasks, args.overwrite) for t in args.tags], ignore_index=True)
