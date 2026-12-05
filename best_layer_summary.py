@@ -19,11 +19,14 @@ from common import RESULTS_DIR
 FORGET = "phage_fragments"
 
 
-def load(tag: str) -> pd.DataFrame:
+def load(tag: str, metric: str = "auroc") -> pd.DataFrame:
     p = RESULTS_DIR / f"probe_{tag}.csv"
     if not p.exists():
         raise SystemExit(f"missing {p}")
-    return pd.read_csv(p).pivot(index="layer", columns="task", values="auroc")
+    df = pd.read_csv(p)
+    if metric not in df.columns:
+        raise SystemExit(f"{p} has no column '{metric}' (has {list(df.columns)})")
+    return df.pivot(index="layer", columns="task", values=metric)
 
 
 def main():
@@ -36,10 +39,16 @@ def main():
                     help="also consider layer 0; it is the raw token-embedding readout, which is "
                          "identical to the base model whenever embeddings are frozen, so it is "
                          "excluded by default")
+    ap.add_argument("--metric", default="auroc",
+                    choices=["auroc", "auprc", "acc", "macro_f1", "mcc"],
+                    help="test metric to maximise over layers. All are already stored per layer "
+                         "by probe_layers.py, so switching needs no re-probing. NOTE the probe's "
+                         "L2 is always selected on dev macro-F1, so a non-default metric is a "
+                         "readout of that same model, not a separately tuned one.")
     ap.add_argument("--out", default="BEST_LAYER_SUMMARY.md")
     args = ap.parse_args()
 
-    base, ri = load(args.base), load(args.randinit)
+    base, ri = load(args.base, args.metric), load(args.randinit, args.metric)
     tasks = [t for t in base.columns if t in ri.columns]
     retain = [t for t in tasks if t != args.forget]
     lo = 0 if args.include_layer0 else 1
@@ -47,7 +56,7 @@ def main():
 
     rows = []
     for tag in [args.base, args.randinit] + args.tags:
-        d = sl(load(tag)[tasks])
+        d = sl(load(tag, args.metric)[tasks])
         r = {"run": tag}
         for t in tasks:
             l = d[t].idxmax()
@@ -60,10 +69,18 @@ def main():
         rows.append(r)
     df = pd.DataFrame(rows).set_index("run")
 
-    md = [f"# Best-layer summary (max over layers {lo}-{sl(base).index.max()})", "",
-          "Each cell is the highest AUROC any single layer gives, with the layer in parentheses and "
+    M = args.metric.upper()
+    md = [f"# Best-layer summary by {M} (max over layers {lo}-{sl(base).index.max()})", "",
+          f"Each cell is the highest {M} any single layer gives, with the layer in parentheses and "
           "retention vs the random-init floor at that layer. This is the worst case for unlearning: "
-          "an attacker is free to pick the best layer.", ""]
+          "an attacker is free to pick the best layer.",
+          "",
+          f"Retention is (run - randinit) / (base - randinit) at that layer, so it is unaffected by "
+          f"{M}'s baseline differing from 0.5 (for AUPRC the no-skill value is the class "
+          f"prevalence, not 0.5).",
+          "",
+          "The probe is a logistic regression (LBFGS, L2 chosen on dev macro-F1); this table is a "
+          f"{M} readout of that selected model.", ""]
     hdr = ["run", f"**{args.forget} (forget)**"] + retain + ["retain mean"]
     md += ["| " + " | ".join(hdr) + " |", "|" + "---|" * len(hdr)]
     for run in df.index:
