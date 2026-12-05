@@ -7,35 +7,58 @@
 # probes to get retention.
 #
 # 500M IS 14 BLOCKS x 1536, not the 100M's 12 x 768. So --layers is 1-14 everywhere (the scripts
-# all default to "1-12", which would silently leave the top two blocks untrained), and stage 1
-# folds 0-3 as before.
+# all default to "1-12", which would silently leave the top two blocks untrained).
 #
-# STAGE 1 MATCHES THE 100M EXACTLY. runs/leace_prog_L0to3_inner/model/progressive_info.json
-# records what that run used: layers 0-3, max_inner 8, target 0.55, sweeps 1, ridge 1e-6, n 4000,
-# n_eval 1000, batch_size 8, max_length 2048, seed 0 -- all of which are the script's own defaults
-# except --layers. So passing only --layers 0-3 reproduces the 100M recipe on the 500M, and the
-# two sizes are comparable in detail, not merely in trend.
+# STAGE 1 IS A FOLD-DEPTH SWEEP, NOT A FIXED 0-3. The 100M endpoints show why:
 #
-# Step budget scales with the retain set, as in run_ladder_iters.sh: one retain task is sampled
-# per step, so a fixed budget gives each task only 1/k of it. --forget-epochs must grow with it or
-# steps is silently capped at ceil(20000/batch) = 2500 per epoch.
+#   L0 fold (near-intact)       phage +89%   splice +103%   does not forget
+#   leace_prog 0-3 (damaged)    phage +36%   splice  <=61%  does not retain
+#
+# Forget and retain trade off directly against fold depth, and 0-3 was the only depth ever tried.
+# leace_progressive --round-out saves a checkpoint after EVERY layer, so one 0-13 schedule yields
+# all depths; pick_stage1.py then scores each and takes the MOST-FORGETTING round whose retain
+# tasks still clear the bar. If no round clears it, the sweep stops here -- that is a result about
+# this model, not a reason to build a ladder on a wrecked checkpoint.
+#
+# 500M folds 0-13: block 14 carries the final RMSNorm and leace_progressive refuses to fold it.
+# Each round is ~1.1GB, so a full sweep writes ~14GB.
 set -euo pipefail
 cd "$(dirname "$0")"
 PY=${PY:-../.venv/bin/python}
-STAGE1=runs/leace_prog_500M_L0to3/model
+PREFIX=${PREFIX:-runs/m5_fd}
+MIN_RETAIN=${MIN_RETAIN:-0.90}
 
 for f in features/GenomeOcean-500M results/probe_GenomeOcean-500M.csv \
          features/GenomeOcean-500M_randinit_s0 results/probe_GenomeOcean-500M_randinit_s0.csv; do
   [ -e "$f" ] || { echo "MISSING $f -- run prep_500m.sh first"; exit 1; }
 done
 
-if [ ! -d "$STAGE1" ]; then
-  echo "[500M] stage 1: progressive LEACE fold, layers 0-3  $(date +%H:%M:%S)"
+# ---- stage 1: fold-depth sweep, then choose ------------------------------------------------
+if ! ls -d ${PREFIX}_s*L*/ >/dev/null 2>&1; then
+  echo "[500M] stage 1 sweep: progressive fold 0-13, checkpoint every round  $(date +%H:%M:%S)"
   $PY leace_progressive.py --model 500M --forget phage_fragments \
-      --layers 0-3 --out "$STAGE1" > logs/500m_stage1.log 2>&1
-  echo "[500M] stage 1 done $(date +%H:%M:%S); scoring it"
-  ./evalall.sh leace_prog_500M_L0to3 "500M stage 1" || true
+      --layers 0-13 --round-out "$PREFIX" --out "${PREFIX}_final/model" \
+      > logs/500m_stage1_sweep.log 2>&1
 fi
+
+for d in ${PREFIX}_s*L*/; do
+  tag=$(basename "$d")
+  [ -d "runs/$tag/model" ] || continue
+  [ -f "results/probe_${tag}.csv" ] && continue
+  echo "[500M] scoring stage-1 round $tag  $(date +%H:%M:%S)"
+  ./evalall.sh "$tag" "500M fold-depth round"
+done
+
+STAGE1_TAG=$($PY pick_stage1.py --prefix "$(basename $PREFIX)" --quiet \
+             --base GenomeOcean-500M --randinit GenomeOcean-500M_randinit_s0 \
+             --min-retain "$MIN_RETAIN") || {
+  echo "[500M] no stage-1 round holds retain >= $MIN_RETAIN; stopping before the ladder."
+  $PY pick_stage1.py --prefix "$(basename $PREFIX)" --base GenomeOcean-500M \
+      --randinit GenomeOcean-500M_randinit_s0 --min-retain "$MIN_RETAIN" || true
+  exit 2
+}
+STAGE1=runs/$STAGE1_TAG/model
+echo "[500M] stage 1 = $STAGE1_TAG"
 
 run () {               # run <name> <steps> <epochs> <retain...>
   local name=$1 steps=$2 epochs=$3; shift 3
