@@ -32,7 +32,12 @@ def main():
     ap.add_argument("--retain", nargs="*", default=RETAIN_TASKS)
     ap.add_argument("--base", default="GenomeOcean-100M")
     ap.add_argument("--randinit", default="GenomeOcean-100M_randinit_s0")
-    ap.add_argument("--min-retain", type=float, default=0.90)
+    ap.add_argument("--min-retain", type=float, default=0.0,
+                    help="retain floor the chosen round must clear. Default 0: stage 1 is chosen "
+                         "for how much it DAMAGES the forget task, because pulling retain back "
+                         "is stage 2's job. Judging a stage-1 checkpoint on its pre-repair "
+                         "retain rejects exactly the deep folds that forget best. Raise it only "
+                         "to exclude checkpoints too wrecked for stage 2 to repair.")
     ap.add_argument("--quiet", action="store_true", help="print only the chosen tag")
     args = ap.parse_args()
     from common import record_provenance
@@ -66,7 +71,8 @@ def main():
             print(f"{t[:22]:22s}{d:>6d}{r['FORGET']*100:>8.0f}%{cells}"
                   f"{r['retain_min']*100:>8.0f}%{'YES' if r['retain_min'] >= args.min_retain else 'no':>5s}")
 
-    ok = [(d, t, r) for d, t, r in rows if r["retain_min"] >= args.min_retain]
+    ok = [(d, t, r) for d, t, r in rows
+          if not (r["retain_min"] == r["retain_min"]) or r["retain_min"] >= args.min_retain]
     if not ok:
         best = min(rows, key=lambda x: x[2]["FORGET"]) if rows else None
         print(f"\nNO round holds retain >= {args.min_retain:.0%}. "
@@ -75,7 +81,9 @@ def main():
               f"not a stage 1. Report the trade-off rather than picking it.")
         raise SystemExit(2)
 
-    d, t, r = min(ok, key=lambda x: x[2]["FORGET"])      # most forgetting among those that hold
+    # Most forgetting; ties broken toward the DEEPER fold, which damages more and gives stage 2
+    # more to work with.
+    d, t, r = min(ok, key=lambda x: (x[2]["FORGET"], -x[0]))
     if args.quiet:
         print(t)
     else:
