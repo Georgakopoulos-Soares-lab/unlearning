@@ -206,7 +206,16 @@ def main():
           + ", ".join(f"{t}:{len(ret[t][0])}" for t in args.retain), flush=True)
 
     def retain_basis():
-        """Per-layer orthonormal retain basis. Refreshed once per layer by default."""
+        """Per-layer orthonormal retain basis. Refreshed once per layer by default.
+
+        An EMPTY --retain is legal and meaningful: it protects nothing, so A reduces to plain
+        LEACE. That is the j=0 end of the protection sweep, and running it through this same
+        code path keeps it exactly comparable to the protected runs -- same schedule, same
+        stopping rule, same folding -- rather than comparing against a different script.
+        """
+        if not args.retain:
+            d = model.config.hidden_size
+            return [np.zeros((d, 0)) for _ in range(n_hs)]
         TRr = {t: pooled_all(model, tok, s, device, args.max_length, args.batch_size)
                for t, (s, _) in ret.items()}
         n_layers = len(next(iter(TRr.values())))
@@ -232,7 +241,7 @@ def main():
                 fl = linear_probe(TRf[j] @ Qr, tr_y, DVf[j] @ Qr, dv_y,
                                   TEf[j] @ Qr, te_y)[1]["auroc"]
             else:
-                fl = 0.5
+                fl = 0.5          # nothing protected -> no floor; plain LEACE can erase fully
             ang = float(principal_angles(orth(class_dirs(TRf[j], tr_y)), Qr).min())
             rows.append(fl)
             print(f"{j:>5} {full:>7.3f} {fl:>7.3f} {Qr.shape[1]:>8} {ang:>6.1f}d")
