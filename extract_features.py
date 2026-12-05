@@ -70,6 +70,12 @@ def main():
     ap.add_argument("--tasks", nargs="*", default=FORGET_TASKS + RETAIN_TASKS)
     ap.add_argument("--layers", default="all", help="comma list of hidden_state indices, or 'all'")
     ap.add_argument("--train-max", type=int, default=20000, help="stratified cap on train rows")
+    ap.add_argument("--eval-max", type=int, default=0,
+                    help="stratified cap on dev/test rows; 0 = all. Used for fast screening "
+                         "sweeps. The subsample is stratified_subsample(y, n, seed), which is "
+                         "deterministic, so every tag extracted with the same --eval-max and "
+                         "--seed is scored on EXACTLY the same rows -- screening numbers stay "
+                         "comparable to each other, though not to full-data numbers.")
     ap.add_argument("--batch-size", type=int, default=16)
     ap.add_argument("--max-length", type=int, default=2048, help="max tokens per sequence")
     ap.add_argument("--overwrite", action="store_true")
@@ -91,8 +97,12 @@ def main():
                 print(f"[extract] skip {path.name} (exists)", flush=True)
                 continue
             seqs, y = load_task_split(task, split)
-            idx = (stratified_subsample(y, args.train_max, args.seed) if split == "train"
-                   else np.arange(len(y)))
+            if split == "train":
+                idx = stratified_subsample(y, args.train_max, args.seed)
+            elif args.eval_max:
+                idx = stratified_subsample(y, args.eval_max, args.seed)
+            else:
+                idx = np.arange(len(y))
             seqs, y = [seqs[i] for i in idx], y[idx]
             t0 = time.time()
             X = extract(tok, model, seqs, layers, device, args.batch_size, args.max_length)

@@ -50,9 +50,16 @@ for i in "${!depths[@]}"; do
       --layers 1-12 --max-steps 1500 --forget-epochs 1 \
       --lr 3e-5 --batch-size 8 --eval-every 500 \
       --run-name "$name" > "logs/${name}.log" 2>&1
-  echo "[dsw] $name repaired $(date +%H:%M:%S); scoring"
-  ./evalall.sh "$name" "stage-1 depth sweep, k=1 repair"
+  echo "[dsw] $name repaired $(date +%H:%M:%S); screening"
+  # Screening eval: ~4x faster, scored against fast references, written to FRONTIER_FAST.tsv.
+  # This sweep only has to RANK depths; the winner is re-scored with evalall.sh afterwards.
+  EVAL=${EVAL:-./evalfast.sh}
+  $EVAL "$name" "stage-1 depth sweep, k=1 repair"
 done
 
 echo "[dsw] done $(date +%H:%M:%S)"
-$PY frontier_all.py --show
+$PY frontier_all.py --show --base GenomeOcean-100M_f --randinit GenomeOcean-100M_randinit_s0_f \
+    --out FRONTIER_FAST.tsv
+echo
+echo "[dsw] These are SCREENING numbers on a subsampled set, comparable to each other but not"
+echo "[dsw] to full-data results. Re-score the winning depth with evalall.sh before reporting."
