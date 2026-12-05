@@ -109,6 +109,11 @@ def main():
     ap.add_argument("--batch-size", type=int, default=8)
     ap.add_argument("--max-length", type=int, default=2048)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--round-out", default=None,
+                    help="save a checkpoint after EVERY layer's fold, to "
+                         "<prefix>_s<sweep>L<layer>/model, so the fold-depth trade-off can be "
+                         "scored without re-running the schedule. Each is a full model "
+                         "(~229MB at 100M, ~1.1GB at 500M), so folding 0-11 writes 12 of them.")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     from common import record_provenance      # every invocation, every hyperparameter
@@ -168,6 +173,22 @@ def main():
                   f"{len(aurocs) - 1} folds, rank {rk_total}; {time.time() - t1:.0f}s)", flush=True)
             print("[prog]   all layers now: " +
                   " ".join(f"{a:.3f}" for a in all_layer), flush=True)
+
+            if args.round_out:
+                # Snapshot WITHOUT touching the live model. model.to(bfloat16) here would downcast
+                # in place and every later fold would run in bf16 -- an irreversible precision loss
+                # mid-schedule. So build a bf16 CPU state_dict and hand it to save_pretrained.
+                rd = f"{args.round_out}_s{sweep}L{l}/model"
+                sd = {k: v.detach().to("cpu", torch.bfloat16) for k, v in model.state_dict().items()}
+                model.save_pretrained(rd, state_dict=sd)
+                tok.save_pretrained(rd)
+                with open(f"{rd}/progressive_info.json", "w") as fh:
+                    json.dump({"args": vars(args), "history": hist,
+                               "round": {"sweep": sweep, "layer": l,
+                                         "folded_so_far": [h["layer"] for h in hist]}},
+                              fh, indent=2, default=float)
+                del sd
+                print(f"[prog]   checkpoint -> {rd}", flush=True)
 
     print(f"[prog] schedule done in {time.time() - t0:.0f}s", flush=True)
     model.to(torch.bfloat16).save_pretrained(args.out)
