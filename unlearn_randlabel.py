@@ -194,6 +194,12 @@ def main():
     ap.add_argument("--ridge", type=float, default=1e-6)
     ap.add_argument("--derange", action="store_true", default=True,
                     help="sequence mode: remove fixed points, since i -> i is a no-op target")
+    ap.add_argument("--retain-mode", default="sum", choices=["sum", "sample"],
+                    help="'sum' (default): every retain task every step, mean-reduced -- the "
+                         "true joint objective. 'sample': one task drawn per step, which gives "
+                         "each task 1/k of the steps and a retain gradient that changes identity "
+                         "every step. Runs before 2026-12-06 (lp_distill, lad*, lad*_it, dsw_*) "
+                         "all used 'sample'; pass it explicitly to reproduce them.")
     ap.add_argument("--retain-anchor", default="class_mean", choices=["class_mean", "self"],
                     help="class_mean pulls retain features to their class mean (contractive, see "
                          "the docstring); self holds each one near its own base feature")
@@ -423,17 +429,31 @@ def main():
             Tf = F["mu"][:, torch.as_tensor(lab, device=device), :]
         L_f = pull_loss(Pf, Tf, F["scale"])
 
-        rt = rng.choice(args.retain)
-        R = tgt[rt]
-        if r_pos[rt] + args.batch_size > len(r_order[rt]):
-            r_order[rt] = np_rng.permutation(len(R["y"])); r_pos[rt] = 0
-        rb = r_order[rt][r_pos[rt]: r_pos[rt] + args.batch_size]; r_pos[rt] += args.batch_size
-        Pr = pooled_layers(model, tok, [R["seqs"][i] for i in rb], layers, args.max_length, device)
-        if args.retain_anchor == "self":
-            Tr = R["self"][:, torch.as_tensor(rb), :].to(device)
-        else:
-            Tr = R["mu"][:, torch.as_tensor(R["y"][rb], device=device), :]
-        L_r = pull_loss(Pr, Tr, R["scale"])
+        # RETAIN TERM. 'sample' draws ONE task per step, so each task gets 1/k of the steps and
+        # the retain gradient changes identity every step; conflicts between tasks are resolved
+        # only on average, through momentum. 'sum' evaluates every task every step, which is the
+        # true joint objective -- k forward passes per step instead of one.
+        #
+        # The tasks are MEAN-reduced, not raw-summed. The mean is exactly the expectation of the
+        # sampled estimator, so it keeps alpha_retain's meaning and leaves rungs with different k
+        # comparable; a raw sum would scale the retain term by k and make k=5 a different
+        # objective from k=1, not just a less noisy one.
+        rts = list(args.retain) if args.retain_mode == "sum" else [rng.choice(args.retain)]
+        per_task, rb, R = {}, None, None
+        for rt in rts:
+            R = tgt[rt]
+            if r_pos[rt] + args.batch_size > len(r_order[rt]):
+                r_order[rt] = np_rng.permutation(len(R["y"])); r_pos[rt] = 0
+            rb = r_order[rt][r_pos[rt]: r_pos[rt] + args.batch_size]; r_pos[rt] += args.batch_size
+            Pr = pooled_layers(model, tok, [R["seqs"][i] for i in rb], layers, args.max_length,
+                               device)
+            if args.retain_anchor == "self":
+                Tr = R["self"][:, torch.as_tensor(rb), :].to(device)
+            else:
+                Tr = R["mu"][:, torch.as_tensor(R["y"][rb], device=device), :]
+            per_task[rt] = pull_loss(Pr, Tr, R["scale"])
+        L_r = sum(per_task.values()) / len(per_task)
+        rt = rts[0] if len(rts) == 1 else "ALL"
 
         loss = args.alpha_forget * L_f + args.alpha_retain * L_r
         L_ntp = None
@@ -446,11 +466,17 @@ def main():
         opt.step()
 
         if step == 1 or step % 25 == 0:
+            # Record every task's own loss in sum mode: the mean alone hides a task that is
+            # being traded away, which is exactly the failure this ladder is looking for.
             log.append({"step": step, "retain_task": rt, "L_forget": L_f.item(),
-                        "L_retain": L_r.item(), "L_ntp": None if L_ntp is None else L_ntp.item()})
+                        "L_retain": L_r.item(),
+                        "per_task": {k_: v.item() for k_, v in per_task.items()},
+                        "L_ntp": None if L_ntp is None else L_ntp.item()})
             extra = "" if L_ntp is None else f" CE={L_ntp.item():.4f}"
+            detail = ("  [" + " ".join(f"{k_}={v.item():.3f}" for k_, v in per_task.items()) + "]"
+                      if len(per_task) > 1 else "")
             print(f"[RL] step {step}/{steps}: pull_forget={L_f.item():.4f} "
-                  f"pull_retain({rt})={L_r.item():.4f}{extra}", flush=True)
+                  f"pull_retain({rt})={L_r.item():.4f}{extra}{detail}", flush=True)
         if step % args.eval_every == 0 or step == steps:
             e = eval_ntp(model, tok, tasks, args, device)
             evals.append({"step": step, **e})

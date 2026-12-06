@@ -46,7 +46,7 @@ for i in "${!depths[@]}"; do
   $PY unlearn_randlabel.py --model 100M \
       --init-checkpoint "$ckpt" \
       --forget phage_fragments --retain emp_H3 \
-      --forget-target randinit --retain-anchor self \
+      --forget-target randinit --retain-anchor self --retain-mode sample \
       --layers 1-12 --max-steps 1500 --forget-epochs 1 \
       --lr 3e-5 --batch-size 8 --eval-every 500 \
       --run-name "$name" > "logs/${name}.log" 2>&1
