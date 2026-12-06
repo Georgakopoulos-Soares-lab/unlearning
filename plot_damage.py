@@ -67,10 +67,18 @@ style(ax)
 ax.axhline(0.90, color=BAR, lw=2, ls=(0, (4, 3)), zorder=4)
 ax.annotate("90% bar", xy=(df.depth.max(), 0.90), xytext=(-4, 7), textcoords="offset points",
             ha="right", fontsize=8.5, color=BAR)
+# ONLY emp_H3 was in the retain set -- the sweep runs k=1 (--retain emp_H3) at every depth. The
+# other four are UNANCHORED collateral: nothing in the objective protected them, and under the
+# protocol they do not count toward the verdict. Drawing all five the same way implies a
+# comparison that was never run, so the anchored task is solid and the rest are dashed.
 for key, lab, col in RETAIN:
-    ax.plot(df.depth, df[key], color=col, lw=2, marker="o", ms=6, mec="#ffffff", mew=1.2,
-            label=lab, zorder=5)
-ax.set_title("retain tasks  (higher is better)", fontsize=11.5, color=INK, pad=10, loc="left")
+    anchored = key == "empH3"
+    ax.plot(df.depth, df[key], color=col, lw=2.4 if anchored else 1.6,
+            ls="-" if anchored else (0, (4, 2)),
+            marker="o" if anchored else None, ms=7, mec="#ffffff", mew=1.4,
+            label=lab + ("  (anchored)" if anchored else ""), zorder=6 if anchored else 5)
+ax.set_title("retain tasks  (higher is better) - only emp_H3 was anchored",
+             fontsize=11.5, color=INK, pad=10, loc="left")
 
 for a in axes:
     a.set_xlabel("stage-1 fold depth (layers 0..d folded)", fontsize=9.5, color=INK_SOFT)
@@ -84,10 +92,13 @@ fig.legend(h, lab, frameon=False, fontsize=9.5, labelcolor=INK, ncol=5,
            loc="lower center", bbox_to_anchor=(0.5, -0.015), columnspacing=2.0)
 fig.suptitle("Stage-1 fold depth is a damage dial - and both ends are useless",
              fontsize=13, color=INK, x=0.05, ha="left", y=0.985)
-fig.text(0.05, 0.925, "each depth repaired by the same stage 2 (k=1, emp_H3, 1500 steps), then "
-                      "scored.  SCREENING scale: subsampled, comparable across depths only.",
+fig.text(0.05, 0.930, "every depth repaired by the same stage 2 (k=1: emp_H3 anchored, 1500 "
+                      "steps), then scored.  Dashed curves were NOT in the retain set.",
          fontsize=9, color=INK_SOFT, ha="left")
-fig.tight_layout(rect=(0, 0.07, 1, 0.90))
+fig.text(0.05, 0.900, "SCREENING scale: subsampled train/eval against subsampled references - "
+                      "comparable across depths, not to full-data numbers.",
+         fontsize=9, color=INK_SOFT, ha="left")
+fig.tight_layout(rect=(0, 0.07, 1, 0.875))
 out1 = RESULTS_DIR / "damage_curve.png"
 fig.savefig(out1, dpi=200, facecolor=fig.get_facecolor())
 print(f"wrote {out1}")
