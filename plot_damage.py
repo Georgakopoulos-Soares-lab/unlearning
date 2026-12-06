@@ -49,6 +49,14 @@ df = df.sort_values("depth")
 fig, axes = plt.subplots(1, 2, figsize=(12.6, 5.2), sharex=True, sharey=True)
 fig.patch.set_facecolor("#ffffff")
 
+# Depths >= 4 are not models any more: next-token CE is ABOVE uniform (8.32) -- 8.95 at depth 4,
+# 9.17 at depth 6 -- so they predict worse than guessing. Linear probes are scale-invariant, so
+# that damage reads as selectivity (progress log section 5 documents the same artifact for GRIN).
+# Shading them stops the deep end of the forget curve being read as success.
+DEAD_FROM = 4
+for _ax in axes:
+    _ax.axvspan(DEAD_FROM - 0.5, df.depth.max() + 0.6, color="#f7f7f7", zorder=0)
+
 ax = axes[0]
 style(ax)
 ax.axhline(1.0, color=INK_SOFT, lw=1.5, ls=(0, (1, 2)), zorder=2)
@@ -59,6 +67,8 @@ ax.annotate("base (nothing forgotten)", xy=(df.depth.max(), 1.0), xytext=(-4, 6)
             textcoords="offset points", ha="right", fontsize=8.5, color=INK_SOFT)
 ax.annotate("random-init floor", xy=(df.depth.max(), 0.0), xytext=(-4, 6),
             textcoords="offset points", ha="right", fontsize=8.5, color=INK_SOFT)
+ax.annotate("CE above uniform:\nnot a language model", xy=(7.2, -0.42), fontsize=8.5,
+            color=INK_SOFT, ha="center")
 ax.set_title("phage  (forget - lower is better)", fontsize=11.5, color=INK, pad=10, loc="left")
 ax.set_ylabel("retention vs random-init floor", fontsize=9.5, color=INK_SOFT)
 
@@ -90,7 +100,7 @@ axes[0].set_yticklabels(["-50%", "0%", "50%", "90%", "100%"])
 h, lab = axes[1].get_legend_handles_labels()
 fig.legend(h, lab, frameon=False, fontsize=9.5, labelcolor=INK, ncol=5,
            loc="lower center", bbox_to_anchor=(0.5, -0.015), columnspacing=2.0)
-fig.suptitle("Stage-1 fold depth is a damage dial - and both ends are useless",
+fig.suptitle("Depth 3 is the knee - and the deepest fold that is still a language model",
              fontsize=13, color=INK, x=0.05, ha="left", y=0.985)
 fig.text(0.05, 0.930, "every depth repaired by the same stage 2 (k=1: emp_H3 anchored, 1500 "
                       "steps), then scored.  Dashed curves were NOT in the retain set.",
