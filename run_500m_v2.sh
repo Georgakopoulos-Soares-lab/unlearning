@@ -27,6 +27,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 PY=${PY:-../.venv/bin/python}
+# Fragmentation matters here: the first 500M attempt died asking for 40 MiB with
+# 23 MiB free and 647 MiB reserved-but-unallocated.
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 PREFIX=${PREFIX:-runs/m5_fd}
 FOLD_LAYERS=${FOLD_LAYERS:-0-5}
 UNIFORM=8.3178                     # ln(4096), the vocab is 4096 for both model sizes
@@ -56,7 +59,7 @@ for d in ${PREFIX}_s0L*/; do
       --init-checkpoint "runs/$(basename ${PREFIX})_s0L${L}/model" \
       --forget phage_fragments --retain emp_H3 \
       --forget-target randinit --retain-anchor self --retain-mode sum \
-      --layers 1-14 --max-steps 1500 --forget-epochs 1 \
+      --layers 1-14 --max-steps 1500 --forget-epochs 1 --grad-checkpoint \
       --lr 3e-5 --batch-size 8 --eval-every 500 \
       --run-name "$name" > "logs/${name}.log" 2>&1
   MODEL=500M TRAIN_MAX=4000 EVAL_MAX=1500 ./evalfast.sh "$name" "500M depth screen"
@@ -86,7 +89,7 @@ rung () {
       --init-checkpoint "$STAGE1" \
       --forget phage_fragments --retain "$@" \
       --forget-target randinit --retain-anchor self --retain-mode sum \
-      --layers 1-14 --max-steps 1500 --forget-epochs 1 \
+      --layers 1-14 --max-steps 1500 --forget-epochs 1 --grad-checkpoint \
       --lr 3e-5 --batch-size 8 --eval-every 500 \
       --run-name "$name" > "logs/${name}.log" 2>&1
   echo "[m5] $name trained $(date +%H:%M:%S); scoring"

@@ -217,6 +217,9 @@ def main():
     ap.add_argument("--max-length", type=int, default=2048)
     ap.add_argument("--grad-clip", type=float, default=1.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--grad-checkpoint", action="store_true",
+                    help="recompute activations in the backward pass. Needed at 500M: without "
+                         "it, batch 8 OOMs on a 16GB card. Costs ~30%% step time.")
     ap.add_argument("--train-embeddings", action="store_true")
     args = ap.parse_args()
     from common import record_provenance      # every invocation, every hyperparameter
@@ -236,6 +239,15 @@ def main():
     if args.init_checkpoint:
         print(f"[RL] initialised from {src} (not the pretrained weights)", flush=True)
     model.train()
+    if args.grad_checkpoint:
+        # 534M params at 500M: weights + grads + AdamW state is ~8.5GB of a 15.6GB card before
+        # any activations, and this loss needs hidden states from EVERY layer, all of which the
+        # graph holds. Recomputing activations in the backward pass trades ~30% step time for
+        # the memory, and keeps --batch-size comparable with the 100M runs instead of shrinking
+        # it and changing the optimisation.
+        model.gradient_checkpointing_enable()
+        model.config.use_cache = False
+        print("[RL] gradient checkpointing ON (use_cache disabled)", flush=True)
     n_hs = model.config.num_hidden_layers + 1
 
     layers = []
