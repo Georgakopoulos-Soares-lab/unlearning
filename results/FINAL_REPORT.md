@@ -133,6 +133,34 @@ verdict line sits exactly on the splice line from k=2 on.
 whole ladder. The ladder was built to price a trade-off that does not exist; the real obstacle is
 that one task cannot be bought at any price.
 
+### Reordered: splice last, joint objective
+
+The ladder above adds splice at rung 2, after which the verdict sits on the splice line at every
+rung — so no other task was ever observed being bought on its own. The `sum*` ladder changes two
+things: the retain objective evaluates **every** task every step, mean-reduced (the true joint
+objective, rather than one task sampled per step), and splice is added **last**.
+
+| rung | k | forget | empH3 | splice | promAll | promTATA | H3K9 | **anchored min** |
+|---|---|---|---|---|---|---|---|---|
+| `sum1` | 1 | +22% | +88%* | +57% | +81% | +81% | +43% | **+88%** |
+| `sum2` | 2 | +25% | +87%* | +55% | +82%* | +79% | +36% | **+82%** |
+| `sum3` | 3 | +40% | +88%* | +55% | +82%* | +84%* | +34% | **+82%** |
+| `sum4` | 4 | +39% | +84%* | +65% | +82%* | +78%* | +61%* | **+61%** |
+| `sum5` | 5 | +30% | +87%* | +51%* | +82%* | +85%* | +56%* | **+51%** |
+
+**The reordering changes the picture.** The old ladder collapsed to +56% at k=2 purely because
+splice entered there. With splice last, k=2 and k=3 hold at **+82%** — the promoter tasks are
+individually affordable. The retain set degrades in a clear order:
+
+    emp_H3 (88)  >  prom_300_all / prom_300_tata (82-84)  >  nt_H3K9me3 (61)  >  splice (51)
+
+So retention does *not* fail to generalise across the board. Two of the four added tasks are
+cheap; two are not. Still no rung clears 90%, and the binding task at k=5 is splice as before.
+
+(The joint objective's effect cannot be separated from the reordering here — both changed at
+once. Given §5, the forget differences between these rungs and the earlier ones are inside the
+seed noise anyway.)
+
 ### Why splice fails, settled
 
 `l0_splice` (stage 1 = L0 fold only, so a near-intact model; stage 2 anchored on splice alone):
@@ -148,27 +176,55 @@ unavoidable: the fold depth that forgets phage is the fold depth that destroys s
 
 ---
 
-## 5. Run-to-run variance (read this before trusting any single number)
+## 5. Run-to-run variance: the forget axis is noisy, the retain axis is not
 
-Two independent pairs, each a same-configuration repeat:
+Measured, not estimated: three seeds each at k=1 and k=5, varying `--seed` only (it drives the
+label scramble and the batch order), stage 1 held fixed.
 
-| pair | difference |
-|---|---|
-| `lp_distill` vs `dsw_L3` (same depth, same k=1 recipe, procedurally identical stage-1 folds) | forget 36 vs 34, emp_H3 88 vs 84, splice 53 vs 58, H3K9 51 vs 38 |
-| `lad5` vs `lad5_s1` (same config, different seed) | forget 28 vs 20, emp_H3 85 vs 84, splice 59 vs 57, H3K9 57 vs 48 |
+| | forget | emp_H3 | splice |
+|---|---|---|---|
+| **k=1** (`sum1`, `sum1_s1`, `sum1_s2`) | 21.6 / 36.8 / 33.1 — mean 30.5, **spread 15.2** | 87.6 / 88.2 / 88.1 — mean 88.0, **spread 0.7** | 57.4 / 59.4 / 58.6 — spread 2.0 |
+| **k=5** (`sum5`, `sum5_s1`, `sum5_s2`) | 29.5 / 41.3 / 38.9 — mean 36.6, **spread 11.8** | 84.3 / 87.4 / 87.3 — spread 3.1 | 49.9 / 51.5 / 51.0 — spread 1.6 |
 
-**Noise floor: roughly +/-8 points forget, +/-4 emp_H3, +/-5 splice, +/-10 H3K9.**
+**The two axes behave completely differently.** Forget moves 12-15 points across seeds; emp_H3
+moves 0.7 at k=1. The same stage-2 run that lands anywhere between +22% and +37% on phage pins
+emp_H3 to within a point. Retain-side numbers are reliable; a single forget number is not.
 
-Consequences:
+### Stage 1 and stage 2 contribute different variance
 
-- "`lp_distill` is 0.003 AUROC from qualifying" is **inside the noise**. It is not distinguishable
-  from a model that passes, nor from one several points worse. Replicates are running (§9).
-- Differences among ladder rungs (56 / 59 / 49 / 61) are noise, not structure.
-- What survives the noise: splice 25-35 points below the bar at every rung; the 65-point swing
-  between fold depths 2 and 4; the stage-1 vs stage-2 split in §2.
+Seeding stage 2 is not the whole story. Two *procedurally identical* stage-1 folds — same script,
+same layers 0-3, same defaults, same seed — produce different models:
 
-Note the first pair differs only in *stage 1*, both folds procedurally identical. Seeding stage 2
-will not capture that component, so the replicates in §9 are a **lower bound** on total variance.
+| pair | what differs | forget | emp_H3 | splice | H3K9 |
+|---|---|---|---|---|---|
+| `lp_distill` vs `dsw_L3` | **stage 1** (two runs of the same fold) | 36 vs 34 | **88 vs 84** | 53 vs 58 | 51 vs 38 |
+| `sum1` seeds (above) | **stage 2** only | 22..37 | 87.6..88.2 | 57..59 | — |
+
+So the split is:
+
+- **stage 2 (seed)** drives forget variance (+/-6-8 points) and almost none of emp_H3 (+/-0.35).
+- **stage 1 (fold non-determinism)** drives the retain variance — the 4-point emp_H3 and 13-point
+  H3K9 gaps above come from the fold, not the seed.
+
+That the fold is non-deterministic at all is worth noting: it runs 7 inner refits at each of 4
+layers, each refit a GPU eigendecomposition and probe fit, so small numerical differences compound.
+
+### What this does and does not invalidate
+
+- **"`lp_distill` is 0.003 AUROC from qualifying" survives reseeding.** emp_H3 varies by 0.7
+  points under stage-2 seed, so the near-miss reproduces. It does *not* survive refolding: a
+  second stage-1 fold gave 84%. The claim is therefore about this checkpoint, not about the
+  recipe.
+- **Forget comparisons between single runs are not meaningful.** The ladder's forget column
+  (+22..+40% across rungs) is one draw from a +/-7-point distribution. Nothing in §4 should be
+  read as "rung X forgets more than rung Y".
+- **What survives both kinds of noise:** splice 25-35 points below the bar at every rung (spread
+  1.6-2.0); the promoter tasks affordable at ~82% while splice and H3K9 are not (§4); the
+  65-point swing across fold depths (§3); the stage-1 vs stage-2 split (§2).
+
+**Not yet measured:** repeated stage-1 folds. Two samples (`lp_distill`, `dsw_L3`) is enough to
+show fold variance exists and is the larger contributor on the retain axis, not enough to put a
+number on it. That is the obvious next replicate if these results are to be published.
 
 ---
 
@@ -213,7 +269,9 @@ probe settle anything.
    0.910 there versus 0.943 at L11, so scored against best-layer base and floor, `lp_distill`'s
    emp_H3 would read ~+77%, not +88%. The deep stack is not carrying emp_H3; the probe reads
    shallow residue.
-3. **Variance exceeds several reported differences** (§5).
+3. **Forget-axis numbers are single draws from a +/-7-point distribution** (§5). Retain-axis
+   numbers are stable under reseeding but move ~4 points when stage 1 is refolded, and stage-1
+   variance has only two samples.
 4. **`nt_H3K9me3`'s base-floor gap (0.102) is below `MIN_GAP`**, so its retention is unstable.
 5. **The depth sweep sampled one line through a 2D space** (depth x retain-set size) at k=1,
    assuming the best depth at k=1 is near the best at k=5.
@@ -254,11 +312,11 @@ forgets phage, and §4 shows this is the fold's damage rather than anything the 
 
 ## 9. PENDING
 
-| stage | what it answers |
+| stage | status |
 |---|---|
-| 100M sum-mode ladder (`sum1`..`sum5`) | Does the **joint** retain objective (every task every step, mean-reduced) beat sampling one per step? And with **splice added last**, do rungs 2-4 clear the bar — i.e. is splice one hard task rather than proof that retention does not generalise? |
-| Seed replicates (`sum1_s1/s2`, `sum5_s1/s2`) | Error bars on the two rungs whose conclusions depend on them. |
-| 500M (`m5_*`) | Does any of this hold at 14 blocks x 1536? Fold 0-5 with `--max-inner 3`, stage 1 chosen as the deepest fold still beating uniform CE, then the sum-mode ladder. References are built; 500M base-floor gaps are narrower (phage 0.148 vs 0.194), so its retention numbers will be noisier. |
+| 100M sum-mode ladder (`sum1`..`sum5`) | **done** — §4, "Reordered". Splice-last lifts k=2/k=3 to +82%. |
+| Seed replicates (`sum1_s1/s2`, `sum5_s1/s2`) | **done** — §5. Forget spread 12-15 points, emp_H3 spread 0.7. |
+| 500M (`m5_*`) | **running.** Stage-1 fold completed (6 checkpoints, depths 0-5). Stage 2 first OOMed — 534M params put ~8.5GB of weights, grads and AdamW state on a 15.6GB card before activations, and this loss holds hidden states from all 15 layers. Fixed with `--grad-checkpoint` (~30%% slower per step, chosen over shrinking the batch, which would have changed the optimisation and broken comparability with the 100M ladder) plus `expandable_segments`. Now at 10.9GB with 5.1GB free. Remaining: 6 depth screens, then 5 ladder rungs. 500M base-floor gaps are narrower than the 100M's (phage 0.148 vs 0.194), so its retention will be noisier still. |
 
 Not started, deliberately: **hvue_host_tropism as a second forget set.** Data and reference probes
 exist (base 0.912 at L10, floor 0.831 at L0, AUPRC 0.377 against a 5.4% base rate). It is not in
