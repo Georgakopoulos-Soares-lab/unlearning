@@ -27,6 +27,15 @@ CKPT=${CKPT:-runs/lp_distill/model}
 TAG=${TAG:-lp_distill}
 SCHED=${SCHED:-0,10,25,50,100,200,400,800}
 LR=${LR:-1e-5}
+# MATCHED REFERENCES, NOT THE FULL-DATA ONES. Measurement here probes on 4000 train / 1500 eval
+# rows for speed. Scoring that against probe_GenomeOcean-100M.csv (probed on 20000 train) mixes
+# two measurement scales: the phage floor at L3 is 0.7035 full vs 0.6699 fast, and the error
+# varies by layer, so step 0 read +14.9% against lp_distill's known +36%. evalfast.sh already
+# builds references at exactly these sizes (TRAIN_MAX=4000 EVAL_MAX=1500, seed 0); use those.
+# These are SCREENING-scale numbers: comparable across the three arms and across the step
+# schedule, NOT to the ladder's full-data retention.
+BASE=${BASE:-GenomeOcean-100M_f}
+RANDINIT=${RANDINIT:-GenomeOcean-100M_randinit_s0_f}
 
 [ -d "$CKPT" ] || { echo "missing $CKPT"; exit 1; }
 mkdir -p results logs
@@ -38,6 +47,7 @@ run () {   # run <name> <extra flags...>
   echo "[relearn] === $name  $(date +%H:%M:%S)"
   $PY relearn_attack.py --model 100M --tag "${TAG}_${name}" --task phage_fragments \
       --schedule "$SCHED" --lr "$LR" --batch-size 4 \
+      --base "$BASE" --randinit "$RANDINIT" \
       --out "$out" "$@" > "logs/relearn_${TAG}_${name}.log" 2>&1
   echo "[relearn] $name rc=$? $(date +%H:%M:%S)"
   grep -E '^\[relearn\] step' "logs/relearn_${TAG}_${name}.log" | tail -3
