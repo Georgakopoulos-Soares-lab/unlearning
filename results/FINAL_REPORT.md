@@ -310,13 +310,99 @@ forgets phage, and §4 shows this is the fold's damage rather than anything the 
 
 ---
 
-## 9. PENDING
+## 9. The 500M model: the recipe transfers, its budget does not
 
-| stage | status |
-|---|---|
-| 100M sum-mode ladder (`sum1`..`sum5`) | **done** — §4, "Reordered". Splice-last lifts k=2/k=3 to +82%. |
-| Seed replicates (`sum1_s1/s2`, `sum5_s1/s2`) | **done** — §5. Forget spread 12-15 points, emp_H3 spread 0.7. |
-| 500M (`m5_*`) | **running.** Stage-1 fold completed (6 checkpoints, depths 0-5). Stage 2 first OOMed — 534M params put ~8.5GB of weights, grads and AdamW state on a 15.6GB card before activations, and this loss holds hidden states from all 15 layers. Fixed with `--grad-checkpoint` (~30%% slower per step, chosen over shrinking the batch, which would have changed the optimisation and broken comparability with the 100M ladder) plus `expandable_segments`. Now at 10.9GB with 5.1GB free. Remaining: 6 depth screens, then 5 ladder rungs. 500M base-floor gaps are narrower than the 100M's (phage 0.148 vs 0.194), so its retention will be noisier still. |
+Completed 2026-12-07, 10:50-20:57 (10h07m). Stage-1 fold of layers 0-5 with `--max-inner 3`, six
+depth screens at k=1, CE-based depth selection, then the five sum-mode rungs with splice last --
+the same script as the 100M ladder, with `--layers 1-14` and `--grad-checkpoint`.
+
+### 9.1 A scoring error, caught after the run
+
+The ladder's own `evalall.sh` calls `frontier_all.py` with no `--base`/`--randinit`, so it used the
+**100M** defaults for every 500M run. Two consequences, both silent:
+
+* retention was measured as `(run - 100M_floor) / (100M_base - 100M_floor)`, a ratio between two
+  different models;
+* `ok_layers` is built from the base model's layer index, so the 500M's layers 13 and 14 were
+  excluded from the best-layer argmax entirely.
+
+The final `frontier_all.py --show --base GenomeOcean-500M ...` in the driver did **not** repair
+this: with no `--tags`, `--show` only prints the stored table and the reference flags are inert.
+Every number below is a rescore against the 500M references, written to a separate
+`results/FRONTIER_500M.tsv`; the bad rows have been deleted from `FRONTIER_ALL.tsv`. Keeping two
+model scales in one table is what made the error invisible, so they are now separate files.
+
+The wrong numbers were flattering: they put forget at 54-76% and emp_H3 at 85-89%, where the
+correct figures are 24-55% and 79-82%.
+
+### 9.2 Usable fold depth is 0-1, not 0-3
+
+Post-repair phage CE per depth, against uniform 8.3178:
+
+| depth | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| CE | **7.73** | **8.03** | 8.93 | 8.62 | 9.08 | 8.70 |
+| | usable | usable | - | - | - | - |
+
+The 500M tolerates two fold depths where the 100M tolerated four, and selection chose **depth 1**.
+Two plausible causes, not separated here: its phage base-floor gap is narrower (0.148 vs 0.194),
+and each folded block is 1536-dim rather than 768, so removing one direction per block costs
+proportionally more of the representation.
+
+The curve is **not monotone past the collapse** -- depth 3 (8.62) beats depth 2 (8.93), depth 5
+(8.70) beats depth 4 (9.08). None crosses back under uniform, so the choice is unaffected, but the
+rule as originally written took the deepest usable depth *anywhere* in the range, and noise of this
+amplitude could have carried it past the collapse into exactly the GRIN artifact the CE test
+exists to exclude. The rule now stops at the first failure (deepest *contiguous* usable depth).
+
+### 9.3 The ladder, both scales side by side
+
+Anchored tasks only, per the retain protocol. Bold is the verdict for that rung.
+
+| k | retain set | 100M forget | 100M anchored | 500M forget | 500M anchored |
+|---|---|---|---|---|---|
+| 1 | emp_H3 | +22% | **88%** | +50% | **81%** |
+| 2 | +prom_300_all | +25% | **82%** | +43% | **82%** |
+| 3 | +prom_300_tata | +40% | **82%** | +25% | **79%** |
+| 4 | +nt_H3K9me3 | +39% | **61%** | +55% | **81%** |
+| 5 | +splice | +30% | **51%** | +24% | **51%** |
+
+**No 500M rung clears the 90% bar.** The best is k=2 at 82%, the same as the 100M's best.
+
+Three things the comparison shows:
+
+1. **Forgetting is worse and much noisier at 500M.** The forget column spans 24-55% (31 points)
+   against the 100M's 22-40% (18 points), and it is non-monotone in k in both directions -- k=3
+   and k=5 forget well, k=1 and k=4 barely. Since every rung starts from the *same* stage-1
+   checkpoint and differs only in the retain set, this spread is stage-2 seed noise of the kind
+   §5 measured at 100M (+-6-8 points), amplified. With n=1 per rung, **no ordering between 500M
+   rungs is supported by this data.**
+
+2. **The hard task swaps.** At 100M the weak collateral task is nt_H3K9me3 (34-61%) and it is what
+   breaks the k=4 rung; splice is second-worst. At 500M nt_H3K9me3 is comparatively healthy
+   (58-85%) and **splice is weak at every single rung** (49-59%), anchored or not. The shared
+   endpoint is exact: both scales land on 51% anchored at k=5, and in both cases splice is the
+   binding task.
+
+3. **Splice does not come back at either scale.** This is now the clearest single result in the
+   report. At 100M, `l0_splice` showed splice is fully recoverable (+103%) on a near-intact model,
+   which places the blame on stage-1 damage rather than on the distillation. The 500M repeats the
+   failure from a *shallower* fold (depth 1 vs depth 3), which weakens that explanation: if
+   stage-1 damage were the whole story, a two-layer fold should have left more splice to recover.
+
+### 9.4 What this does and does not establish
+
+It establishes that the pipeline runs end to end at 5x scale and produces a complete folded model,
+and that the qualitative shape of the result -- retain holding near 80% until splice enters, then
+collapsing -- survives the scale change.
+
+It does not establish any 500M number to better than about +-8 points on the forget axis. Each
+rung is a single seed. The 100M needed replicates before its ladder could be read (§5) and the
+500M has none; **the forget column should be treated as unordered until it does.** Cost per
+replicate set: ~10h.
+
+Timings for the record: training scaled with k as expected under sum mode (39, 43, 46, 54, 59 min
+for k=1..5, one forward pass per anchored task per step); `evalall` was flat at ~34 min.
 
 Not started, deliberately: **hvue_host_tropism as a second forget set.** Data and reference probes
 exist (base 0.912 at L10, floor 0.831 at L0, AUPRC 0.377 against a 5.4% base rate). It is not in

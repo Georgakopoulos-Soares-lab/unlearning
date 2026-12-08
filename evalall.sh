@@ -8,9 +8,22 @@ PY=${PY:-../.venv/bin/python}
 TAG=$1; NOTE=${2:-}
 CKPT=${CKPT:-runs/$TAG/model}
 FORGET=${FORGET:-phage_fragments}
+# References MUST match the model scale. The 500M ladder was scored against the 100M base and
+# floor because these were hardcoded defaults inside frontier_all.py: retention came out as a
+# ratio between two different models, and ok_layers (built from the base's layer index) silently
+# dropped the 500M's layers 13-14 from the best-layer argmax. Pass them explicitly, and keep each
+# scale in its own table -- one mixed table is what made the error invisible.
+MODEL=${MODEL:-100M}
+BASE=${BASE:-GenomeOcean-${MODEL}}
+RANDINIT=${RANDINIT:-GenomeOcean-${MODEL}_randinit_s0}
+FRONTIER=${FRONTIER:-$([ "$MODEL" = 100M ] && echo FRONTIER_ALL.tsv || echo FRONTIER_${MODEL}.tsv)}
+for r in "results/probe_${BASE}.csv" "results/probe_${RANDINIT}.csv"; do
+  [ -e "$r" ] || { echo "evalall: missing reference $r for MODEL=$MODEL"; exit 1; }
+done
 T="$FORGET emp_H3 splice_reconstructed prom_300_all prom_300_tata nt_H3K9me3"
-$PY extract_features.py --model 100M --checkpoint "$CKPT" --tag "$TAG" --tasks $T --overwrite \
+$PY extract_features.py --model "$MODEL" --checkpoint "$CKPT" --tag "$TAG" --tasks $T --overwrite \
     > logs/${TAG}_extract.log 2>&1
 $PY probe_layers.py --tags "$TAG" --tasks $T --out "PROBE_${TAG}.md" --overwrite \
     > logs/${TAG}_probe.log 2>&1
-$PY frontier_all.py --tags "$TAG" --forget "$FORGET" --note "$NOTE"
+$PY frontier_all.py --tags "$TAG" --forget "$FORGET" --note "$NOTE" \
+    --base "$BASE" --randinit "$RANDINIT" --out "$FRONTIER"

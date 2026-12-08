@@ -77,7 +77,11 @@ for d in $(ls -d ${PREFIX}_s0L*/ | sed 's/.*L//; s|/||' | sort -n); do
   [ -z "$ce" ] && continue
   keep=$(awk -v a="$ce" -v b="$UNIFORM" 'BEGIN{print (a<b)?1:0}')
   echo "[m5] depth $d: phage CE $ce  $([ "$keep" = 1 ] && echo 'usable' || echo 'ABOVE UNIFORM - not a language model')"
-  [ "$keep" = 1 ] && BEST="$d"
+  # STOP at the first failure rather than keeping the deepest usable anywhere in the range:
+  # CE is not guaranteed monotone in depth, and a depth that dips back under uniform AFTER a
+  # collapse is the GRIN artifact this rule exists to exclude, not a recovered model.
+  [ "$keep" = 1 ] || break
+  BEST="$d"
 done
 [ -z "$BEST" ] && { echo "[m5] no depth stays below uniform CE; stopping before the ladder."; exit 2; }
 echo "[m5] chosen stage-1 depth: $BEST"
