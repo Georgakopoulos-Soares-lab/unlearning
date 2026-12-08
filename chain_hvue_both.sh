@@ -12,7 +12,7 @@
 # They are independent experiments that happen to share a GPU, so each stage is checked
 # explicitly and the chain reports rather than dies.
 set -uo pipefail
-cd "/home/sazzad/Current Work/undo_genomic/genomeocean_benchmark"
+cd "$(dirname "$(readlink -f "$0")")"
 PY=../.venv/bin/python
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 say () { echo "[chain] $(date -Iseconds) $*"; }

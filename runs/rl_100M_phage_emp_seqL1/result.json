@@ -1,0 +1,359 @@
+{
+  "args": {
+    "model": "100M",
+    "tag": null,
+    "forget": "phage_fragments",
+    "retain": [
+      "emp_H3"
+    ],
+    "run_name": "rl_100M_phage_emp_seqL1",
+    "layers": "1",
+    "scramble": "permute",
+    "per_layer_labels": false,
+    "resample": false,
+    "forget_target": "sequence",
+    "derange": true,
+    "retain_anchor": "class_mean",
+    "forget_epochs": 1,
+    "max_steps": 1000,
+    "lr": 1e-05,
+    "alpha_forget": 1.0,
+    "alpha_retain": 1.0,
+    "alpha_ntp": 0.0,
+    "batch_size": 8,
+    "eval_batch_size": 16,
+    "eval_n": 256,
+    "eval_every": 250,
+    "max_length": 2048,
+    "grad_clip": 1.0,
+    "seed": 0,
+    "train_embeddings": false
+  },
+  "elapsed_sec": 75.78239846229553,
+  "label_agreement": 0.4986,
+  "before": {
+    "phage_fragments": 6.013035804033279,
+    "emp_H3": 6.3765988647937775
+  },
+  "after": {
+    "step": 1000,
+    "phage_fragments": 7.023612946271896,
+    "emp_H3": 7.488015711307526
+  },
+  "evals": [
+    {
+      "step": 0,
+      "phage_fragments": 6.013035804033279,
+      "emp_H3": 6.3765988647937775
+    },
+    {
+      "step": 250,
+      "phage_fragments": 6.2978649735450745,
+      "emp_H3": 6.672101259231567
+    },
+    {
+      "step": 500,
+      "phage_fragments": 6.651844620704651,
+      "emp_H3": 7.012902110815048
+    },
+    {
+      "step": 750,
+      "phage_fragments": 6.871636807918549,
+      "emp_H3": 7.288210690021515
+    },
+    {
+      "step": 1000,
+      "phage_fragments": 7.023612946271896,
+      "emp_H3": 7.488015711307526
+    }
+  ],
+  "train_log": [
+    {
+      "step": 1,
+      "retain_task": "emp_H3",
+      "L_forget": 2.438687562942505,
+      "L_retain": 0.869474470615387,
+      "L_ntp": null
+    },
+    {
+      "step": 25,
+      "retain_task": "emp_H3",
+      "L_forget": 1.5215463638305664,
+      "L_retain": 0.8428033590316772,
+      "L_ntp": null
+    },
+    {
+      "step": 50,
+      "retain_task": "emp_H3",
+      "L_forget": 0.9538946747779846,
+      "L_retain": 0.6165532469749451,
+      "L_ntp": null
+    },
+    {
+      "step": 75,
+      "retain_task": "emp_H3",
+      "L_forget": 1.2597678899765015,
+      "L_retain": 0.5996115207672119,
+      "L_ntp": null
+    },
+    {
+      "step": 100,
+      "retain_task": "emp_H3",
+      "L_forget": 1.195358395576477,
+      "L_retain": 0.60821533203125,
+      "L_ntp": null
+    },
+    {
+      "step": 125,
+      "retain_task": "emp_H3",
+      "L_forget": 1.0517326593399048,
+      "L_retain": 0.5726319551467896,
+      "L_ntp": null
+    },
+    {
+      "step": 150,
+      "retain_task": "emp_H3",
+      "L_forget": 0.9503778219223022,
+      "L_retain": 0.4909035563468933,
+      "L_ntp": null
+    },
+    {
+      "step": 175,
+      "retain_task": "emp_H3",
+      "L_forget": 1.2870877981185913,
+      "L_retain": 0.47901204228401184,
+      "L_ntp": null
+    },
+    {
+      "step": 200,
+      "retain_task": "emp_H3",
+      "L_forget": 1.1631613969802856,
+      "L_retain": 0.44438353180885315,
+      "L_ntp": null
+    },
+    {
+      "step": 225,
+      "retain_task": "emp_H3",
+      "L_forget": 1.1330510377883911,
+      "L_retain": 0.42441439628601074,
+      "L_ntp": null
+    },
+    {
+      "step": 250,
+      "retain_task": "emp_H3",
+      "L_forget": 0.9320012927055359,
+      "L_retain": 0.42774805426597595,
+      "L_ntp": null
+    },
+    {
+      "step": 275,
+      "retain_task": "emp_H3",
+      "L_forget": 2.4439785480499268,
+      "L_retain": 0.3924870491027832,
+      "L_ntp": null
+    },
+    {
+      "step": 300,
+      "retain_task": "emp_H3",
+      "L_forget": 0.8161817193031311,
+      "L_retain": 0.3843967616558075,
+      "L_ntp": null
+    },
+    {
+      "step": 325,
+      "retain_task": "emp_H3",
+      "L_forget": 1.1252732276916504,
+      "L_retain": 0.3793042302131653,
+      "L_ntp": null
+    },
+    {
+      "step": 350,
+      "retain_task": "emp_H3",
+      "L_forget": 1.0366146564483643,
+      "L_retain": 0.33989161252975464,
+      "L_ntp": null
+    },
+    {
+      "step": 375,
+      "retain_task": "emp_H3",
+      "L_forget": 1.0630608797073364,
+      "L_retain": 0.34957581758499146,
+      "L_ntp": null
+    },
+    {
+      "step": 400,
+      "retain_task": "emp_H3",
+      "L_forget": 1.0275400876998901,
+      "L_retain": 0.37721073627471924,
+      "L_ntp": null
+    },
+    {
+      "step": 425,
+      "retain_task": "emp_H3",
+      "L_forget": 0.8666234612464905,
+      "L_retain": 0.35906219482421875,
+      "L_ntp": null
+    },
+    {
+      "step": 450,
+      "retain_task": "emp_H3",
+      "L_forget": 1.3445508480072021,
+      "L_retain": 0.3506617844104767,
+      "L_ntp": null
+    },
+    {
+      "step": 475,
+      "retain_task": "emp_H3",
+      "L_forget": 0.6914411783218384,
+      "L_retain": 0.38767871260643005,
+      "L_ntp": null
+    },
+    {
+      "step": 500,
+      "retain_task": "emp_H3",
+      "L_forget": 0.8624387383460999,
+      "L_retain": 0.30276215076446533,
+      "L_ntp": null
+    },
+    {
+      "step": 525,
+      "retain_task": "emp_H3",
+      "L_forget": 0.9416924715042114,
+      "L_retain": 0.31318148970603943,
+      "L_ntp": null
+    },
+    {
+      "step": 550,
+      "retain_task": "emp_H3",
+      "L_forget": 0.8195995092391968,
+      "L_retain": 0.28474703431129456,
+      "L_ntp": null
+    },
+    {
+      "step": 575,
+      "retain_task": "emp_H3",
+      "L_forget": 1.3120273351669312,
+      "L_retain": 0.30617308616638184,
+      "L_ntp": null
+    },
+    {
+      "step": 600,
+      "retain_task": "emp_H3",
+      "L_forget": 0.8327955603599548,
+      "L_retain": 0.30832064151763916,
+      "L_ntp": null
+    },
+    {
+      "step": 625,
+      "retain_task": "emp_H3",
+      "L_forget": 0.8248428702354431,
+      "L_retain": 0.30404242873191833,
+      "L_ntp": null
+    },
+    {
+      "step": 650,
+      "retain_task": "emp_H3",
+      "L_forget": 1.3640177249908447,
+      "L_retain": 0.26328298449516296,
+      "L_ntp": null
+    },
+    {
+      "step": 675,
+      "retain_task": "emp_H3",
+      "L_forget": 1.2104016542434692,
+      "L_retain": 0.25464269518852234,
+      "L_ntp": null
+    },
+    {
+      "step": 700,
+      "retain_task": "emp_H3",
+      "L_forget": 1.2839999198913574,
+      "L_retain": 0.2290678322315216,
+      "L_ntp": null
+    },
+    {
+      "step": 725,
+      "retain_task": "emp_H3",
+      "L_forget": 1.1699684858322144,
+      "L_retain": 0.2876177430152893,
+      "L_ntp": null
+    },
+    {
+      "step": 750,
+      "retain_task": "emp_H3",
+      "L_forget": 1.2311902046203613,
+      "L_retain": 0.25324365496635437,
+      "L_ntp": null
+    },
+    {
+      "step": 775,
+      "retain_task": "emp_H3",
+      "L_forget": 0.7649414539337158,
+      "L_retain": 0.24585485458374023,
+      "L_ntp": null
+    },
+    {
+      "step": 800,
+      "retain_task": "emp_H3",
+      "L_forget": 1.4511629343032837,
+      "L_retain": 0.24924317002296448,
+      "L_ntp": null
+    },
+    {
+      "step": 825,
+      "retain_task": "emp_H3",
+      "L_forget": 1.0797251462936401,
+      "L_retain": 0.2378091663122177,
+      "L_ntp": null
+    },
+    {
+      "step": 850,
+      "retain_task": "emp_H3",
+      "L_forget": 1.3464213609695435,
+      "L_retain": 0.24626900255680084,
+      "L_ntp": null
+    },
+    {
+      "step": 875,
+      "retain_task": "emp_H3",
+      "L_forget": 0.7833149433135986,
+      "L_retain": 0.2758549451828003,
+      "L_ntp": null
+    },
+    {
+      "step": 900,
+      "retain_task": "emp_H3",
+      "L_forget": 0.9698272347450256,
+      "L_retain": 0.23388774693012238,
+      "L_ntp": null
+    },
+    {
+      "step": 925,
+      "retain_task": "emp_H3",
+      "L_forget": 1.008202314376831,
+      "L_retain": 0.23775659501552582,
+      "L_ntp": null
+    },
+    {
+      "step": 950,
+      "retain_task": "emp_H3",
+      "L_forget": 0.6732345819473267,
+      "L_retain": 0.2399783581495285,
+      "L_ntp": null
+    },
+    {
+      "step": 975,
+      "retain_task": "emp_H3",
+      "L_forget": 0.9592651128768921,
+      "L_retain": 0.24314337968826294,
+      "L_ntp": null
+    },
+    {
+      "step": 1000,
+      "retain_task": "emp_H3",
+      "L_forget": 0.6313415169715881,
+      "L_retain": 0.23717829585075378,
+      "L_ntp": null
+    }
+  ]
+}

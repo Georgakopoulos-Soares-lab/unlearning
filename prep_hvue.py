@@ -6,10 +6,15 @@ to roughly phage's size. Prevalence is PRESERVED rather than balanced: host trop
 positive, and rebalancing would change the task the probe is being asked to solve. AUPRC is the
 metric to watch here -- AUROC flatters a 5% positive rate.
 """
+import os
+import pathlib
+
 import pandas as pd
 
-SRC = ("/home/sazzad/Current Work/undo_genomic/unlearning/data/HVUE_v2/"
-       "hvue_v2_hard_1000bp_host_tropism.csv")
+# Sibling checkout of the `unlearning` repo; override with HVUE_SRC if it lives elsewhere.
+SRC = os.environ.get("HVUE_SRC", str(pathlib.Path(__file__).resolve().parent.parent
+                                    / "unlearning/data/HVUE_v2"
+                                    / "hvue_v2_hard_1000bp_host_tropism.csv"))
 OUT = "data/hvue_host_tropism"
 N = {"train": 20000, "dev": 4000, "test": 4000}
 

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Wait for the 500M hvue chain to release the GPU, then run the three relearning arms.
 set -uo pipefail
-cd "/home/sazzad/Current Work/undo_genomic/genomeocean_benchmark"
+cd "$(dirname "$(readlink -f "$0")")"
 echo "[chain] $(date -Iseconds) waiting for the hvue chain (PID 1504319)"
 while kill -0 1504319 2>/dev/null; do sleep 60; done
 for i in $(seq 1 20); do

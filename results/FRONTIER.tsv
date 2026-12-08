@@ -1,0 +1,24 @@
+run	forget_auroc	forget_layer	forget_ret	retain_auroc	retain_layer	retain_ret	ok	note
+grin_sweep_fgabs_100M_phage_emp_noised	0.8061	1	0.0991	0.7909	1	0.4511	no	
+rl_distill_noised	0.8205	1	0.211	0.7928	1	0.4598	no	distill randinit, 1000 steps
+grin_sweep_fgabs_100M_phage_emp_finetuned	0.8214	1	0.218	0.8707	1	0.8194	no	
+lp_distill	0.7996	3	0.3586	0.8847	1	0.8837	no	leace_prog + distill-repair 1500 lr3e-5
+lpd_ret5	0.813	2	0.37	0.883	1	0.8758	no	lp_distill continued --max-steps 3000 --lr 1e-5 --alpha-retain 5
+lpd_long	0.813	2	0.3701	0.8785	2	0.8244	no	lp_distill continued --max-steps 3000 --lr 1e-5
+grin_100M_phage_emp_t20_s16_finetuned	0.8438	1	0.3912	0.8636	6	0.7924	no	
+lp_repair_proj	0.8224	6	0.4863	0.8833	1	0.8772	no	leace_prog + projected repair 2000
+leace_prog_L0to3_inner	0.8452	2	0.5162	0.8828	1	0.8752	no	
+lp_repair_free	0.8375	9	0.5602	0.884	2	0.8448	no	leace_prog + UNconstrained repair 2000
+rl_100M_phage_emp_L1	0.9331	3	0.8565	0.9007	2	0.9062	YES	
+confine_r2	0.9472	3	0.9092	0.9288	2	1.0093	YES	global rank-24 confinement, 2 rounds
+rl_100M_phage_emp_permute	0.9339	2	0.919	0.9117	2	0.9466	YES	
+confine_md_r2	0.9341	2	0.92	0.9271	3	0.9919	YES	iterated mean-difference confinement, round 2
+rl_100M_phage_emp_wrong	0.9589	4	0.924	0.9132	4	0.9279	YES	
+confine_md	0.9529	3	0.9304	0.9316	3	1.0065	YES	rank-12 confinement, MEAN-DIFFERENCE dirs, no training
+rl_distill_clean	0.9621	4	0.9351	0.9453	11	1.0069	YES	distill randinit, 1000 steps
+maxent_lens_100M_phage_emp_1400	0.9395	2	0.9443	0.9485	11	1.0155	YES	
+rl_100M_phage_emp_seqL1	0.9567	3	0.9446	0.8997	2	0.9024	YES	
+confine_r1	0.9713	11	0.9527	0.9352	11	0.9803	YES	global rank-12 confinement, fold_all, no training
+leace_fold_L0	0.9776	10	0.9752	0.9372	10	0.9929	YES	
+gd_100M_phage_emp_2ep	0.9753	6	0.9779	0.9448	5	1.0228	YES	
+ld_self	0.9838	10	0.994	0.9439	11	1.0034	YES	leace-target distill --max-steps 2000 --lr 1e-5
