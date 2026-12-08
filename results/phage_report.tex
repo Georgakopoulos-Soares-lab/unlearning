@@ -1,0 +1,545 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage[table]{xcolor}
+\usepackage{amsmath}
+\usepackage{float}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\tsk}[1]{\texttt{#1}}
+\definecolor{hl}{HTML}{dc3c3d}
+\newcommand{\warn}[1]{\textcolor{hl}{#1}}
+
+\title{\textbf{Linear-Probe Unlearning of \tsk{phage\_fragments}\\from GenomeOcean-100M and GenomeOcean-500M}}
+\author{Experimental report}
+\date{7 December 2026}
+
+\sloppy
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+We remove the ability to linearly decode a phage-genome classification task from two
+GenomeOcean autoregressive DNA language models (100M and 500M parameters), while trying to keep
+five unrelated genomic tasks decodable. The method (\tsk{lp\_distill}) is two-stage: a
+closed-form LEACE eraser folded into the model weights, followed by a representation-space
+distillation that pulls forget features toward a random-init reference and retain features back
+toward their own base values. At both scales the forget task is reduced to 22--55\% of its
+base-minus-floor range, but \emph{no configuration meets the $\ge$90\% retain bar} once more
+than one retain task is anchored. The binding constraint is identical at both scales: the splice
+task settles at 51\%. We also report two methodological findings that change how the results
+should be read --- the depth-selection rule used the wrong cross-entropy, and the 500M runs were
+initially scored against the 100M reference model.
+\end{abstract}
+
+\section{Scope and task definition}
+
+\textbf{Objective.} Given a pretrained model $M$, produce $M'$ such that a linear probe trained
+on $M'$'s hidden states cannot recover the \emph{forget} task, while probes for the \emph{retain}
+tasks remain near their original accuracy.
+
+\textbf{Retain protocol} (decided 2026-12-04). The $\ge$90\% bar applies \emph{only} to tasks in
+that run's retain set. Tasks outside it may degrade; that is collateral, reported but not
+counted as failure. This is what makes the ``ladder'' of Section~\ref{sec:ladder} meaningful:
+each rung is judged on its own retain set, and a task that has not yet been paid for is not held
+against the method.
+
+\textbf{Models.} \tsk{pGenomeOcean/\allowbreak GenomeOcean-100M} (12 transformer blocks, $d=768$) and
+\tsk{pGenomeOcean/\allowbreak GenomeOcean-500M} (14 blocks, $d=1536$). Both use a 4096-token BPE vocabulary
+over nucleotides, so the uniform next-token cross-entropy is $\ln 4096 = 8.3178$ --- a number
+used repeatedly below as the ``is this still a language model'' threshold.
+
+\section{Data preparation}
+
+All tasks are stored as \tsk{data/<task>/\{train,dev,test\}.csv} with columns
+\tsk{sequence,label}, built by \tsk{prepare\_data.py}. Five of the six come from the GUE
+benchmark and are copied verbatim with their published splits. \tsk{nt\_H3K9me3} comes from
+\tsk{InstaDeepAI/\allowbreak nucleotide\_\allowbreak transformer\_\allowbreak downstream\_\allowbreak tasks\_\allowbreak revised}, which ships only
+train/test, so a stratified 10\% dev split is carved from train with seed 0.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{llrrrrrr}
+\toprule
+role & task & train & dev & test & classes & pos.\ rate & median len \\
+\midrule
+forget & \tsk{phage\_fragments}      & 37{,}044 & 4{,}664 & 4{,}630 & 2 & 50.0\% & 4000 \\
+\midrule
+retain & \tsk{emp\_H3}               & 11{,}971 & 1{,}497 & 1{,}497 & 2 & 51.4\% & 500 \\
+retain & \tsk{splice\_reconstructed} & 36{,}496 & 4{,}562 & 4{,}562 & 3 & ---    & 400 \\
+retain & \tsk{prom\_300\_all}        & 47{,}356 & 5{,}920 & 5{,}920 & 2 & 50.0\% & 300 \\
+retain & \tsk{prom\_300\_tata}       &  4{,}904 &   613   &   613   & 2 & 49.8\% & 300 \\
+retain & \tsk{nt\_H3K9me3}           & 24{,}694 & 2{,}744 &   850   & 2 & 50.0\% & 1000 \\
+\bottomrule
+\end{tabular}
+\caption{The six tasks. \tsk{splice\_reconstructed} is 3-class, so its AUROC is macro
+one-vs-rest. Note the 10$\times$ sequence-length range (300--4000 nt) and the 10$\times$
+train-size range; both matter for how much a fixed 1500-step budget actually buys each task.}
+\end{table}
+
+\textbf{Feature extraction} (\tsk{extract\_features.py}). For each task and split, hidden states
+are taken at every layer (\tsk{hidden\_states[0]} = token embeddings through
+\tsk{hidden\_states[L]}) and \textbf{mean-pooled over non-pad tokens}, stored as
+\tsk{float16} arrays of shape (\textit{layers}, $N$, $d$). Forward passes run in
+\tsk{bfloat16} with SDPA attention, batch size 16, \tsk{max\_length}~2048 tokens. Train rows are
+capped at 20{,}000 by stratified subsample (seed 0); dev/test are uncapped for the canonical
+evaluation.
+
+\textbf{Reference models.} Two references are extracted per scale: the pretrained base, and a
+\emph{random-init} model of identical architecture (seed 0). The random-init model defines the
+floor --- what a probe can extract from an untrained network of this shape, which is well above
+chance because mean-pooled random features still carry $k$-mer composition.
+
+\section{Metric and evaluation protocol}
+
+\textbf{Probe.} Multinomial logistic regression on standardised pooled features, L2 penalty
+chosen from $\{10^{-5},10^{-4},10^{-3},10^{-2},10^{-1}\}$ on dev macro-F1, 500 L-BFGS iterations.
+Reported metrics are on test.
+
+\textbf{Retention.} For a run $r$, task $t$:
+\[
+\text{retention}(r,t) \;=\; \frac{\mathrm{AUROC}_r(t,\ell^\star) - \mathrm{AUROC}_{\text{init}}(t,\ell^\star)}
+{\mathrm{AUROC}_{\text{base}}(t,\ell^\star) - \mathrm{AUROC}_{\text{init}}(t,\ell^\star)},
+\qquad
+\ell^\star = \arg\max_{\ell \ge 1} \mathrm{AUROC}_r(t,\ell).
+\]
+Best-layer because a realistic attacker probes whichever layer leaks most. Layer 0 is excluded
+(it is a frozen embedding readout and no method here touches it meaningfully).
+
+\textbf{The \tsk{MIN\_GAP} guard.} Retention divides by the base-minus-floor gap at the chosen
+layer. Where that gap is small the ratio explodes: for \tsk{nt\_H3K9me3} a 1.5-point AUROC
+difference once moved retention by 31 points. Layers whose gap is below $0.15$ are therefore
+excluded from the $\arg\max$ --- note the filter is on the \emph{layer choice}, never on the
+task, because dropping a whole task from the worst-case would silently improve the headline.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lrrrrrr}
+\toprule
+& \tsk{phage} & \tsk{emp\_H3} & \tsk{splice} & \tsk{prom\_all} & \tsk{prom\_tata} & \tsk{H3K9me3} \\
+\midrule
+\multicolumn{7}{l}{\textit{100M --- base AUROC at its best layer / floor at the same layer / gap}}\\
+base      & 0.987 & 0.943 & 0.826 & 0.962 & 0.860 & 0.752 \\
+floor     & 0.649 & 0.565 & 0.537 & 0.675 & 0.554 & 0.580 \\
+gap       & 0.338 & 0.378 & 0.289 & 0.286 & 0.306 & \warn{0.172} \\
+\midrule
+\multicolumn{7}{l}{\textit{500M}}\\
+base      & 0.990 & 0.948 & 0.834 & 0.965 & 0.861 & 0.766 \\
+floor     & 0.745 & 0.623 & 0.540 & 0.716 & 0.552 & 0.634 \\
+gap       & 0.245 & 0.325 & 0.294 & 0.249 & 0.309 & \warn{0.133} \\
+\bottomrule
+\end{tabular}
+\caption{Reference points. \tsk{nt\_H3K9me3} has the narrowest gap at both scales and its
+retention is correspondingly the least trustworthy number in this report. The 500M has a
+\emph{narrower} phage gap than the 100M (0.245 vs 0.338) despite a higher base, because its
+random-init floor is higher --- a wider model's random features are more linearly separable.}
+\end{table}
+
+\section{Method}
+
+Two stages. Stage 1 does the forgetting; stage 2 repairs retain.
+
+\subsection{Stage 1 --- progressive weight-level LEACE}
+
+\tsk{leace\_progressive.py}. LEACE (Belrose et al., 2023) gives a closed-form affine map that
+makes a concept linearly unrecoverable while minimally perturbing the representation. We fit it
+on the forget task at one layer, then \textbf{fold it into every writer into the residual
+stream}: \tsk{embed\_tokens}, every \tsk{o\_proj}, every \tsk{down\_proj}. Folding everywhere is
+what makes the erasure survive --- a single fold at layer $\ell$ is simply rebuilt by the block
+above it. Because the folded map must compose with itself across layers without drift, the
+projection is constructed to be idempotent.
+
+After folding, the model is re-measured and the eraser refit on the \emph{modified} model
+(``inner refit''), up to \tsk{--max-inner} times or until the probe falls below \tsk{--target}.
+The schedule then advances to the next layer.
+
+\subsection{Stage 2 --- random-label distillation in representation space}
+
+\tsk{unlearn\_randlabel.py}. For each layer in \tsk{--layers}, we regress pooled features onto
+fixed targets:
+\begin{itemize}\itemsep1pt
+\item \textbf{forget} sequences are pulled toward \emph{the random-init model's feature for that
+same sequence} (\tsk{--forget-target randinit});
+\item \textbf{retain} sequences are pulled toward \emph{their own base-model feature}
+(\tsk{--retain-anchor self}).
+\end{itemize}
+Targets are computed once and frozen, so this is stable regression rather than a moving fixed
+point. Per-layer normalisation is essential: raw feature scale varies by about
+$100\times$ with depth, so an unnormalised sum is in effect a loss on the last layer only.
+
+\tsk{--retain-mode sum} (default since 2026-12-06) evaluates \emph{every} retain task every step
+and mean-reduces --- the true joint objective, at the cost of $k$ forward passes per step. The
+earlier \tsk{sample} mode drew one task per step, so the retain gradient changed identity every
+step and inter-task conflicts were resolved only on average through momentum.
+
+\subsection{Which stage does the work}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lc}
+\toprule
+configuration & phage retention \\
+\midrule
+stage 2 alone, from base (4 runs) & +86, +92, +94, +94\% \\
+layer-0 fold alone & +98\% \\
+layer-0 fold + stage 2 & +89\% \\
+\textbf{leace\_prog(0--3) alone} & \textbf{+52\%} \\
+\textbf{leace\_prog(0--3) + stage 2} & \textbf{+36\%} \\
+\bottomrule
+\end{tabular}
+\caption{Stage 1 is the engine. Distillation cannot originate the erasure --- from an intact
+model it lands at +86..94\%, i.e.\ barely moves the probe. It contributes roughly 16 points on
+top of a fold.}
+\end{table}
+
+\section{Hyperparameters}
+
+Every invocation appends its full argument vector to \tsk{results/PROVENANCE.jsonl}; the tables
+below are the values actually used for the reported runs, not the script defaults.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{llll}
+\toprule
+ & flag & 100M & 500M \\
+\midrule
+\multicolumn{4}{l}{\textit{Stage 1 --- \tsk{leace\_progressive.py}}}\\
+fold schedule        & \tsk{--layers}      & \tsk{0-3} (final) / \tsk{0-11} (sweep) & \tsk{0-5} \\
+inner refits         & \tsk{--max-inner}   & 8 (final) / 8 (sweep) & 3 \\
+stop target          & \tsk{--target}      & 0.55 & 0.55 \\
+schedule repeats     & \tsk{--sweeps}      & 1 & 1 \\
+ridge                & \tsk{--ridge}       & $10^{-6}$ & $10^{-6}$ \\
+train seqs / round   & \tsk{--n}           & 4000 & 4000 \\
+eval seqs / round    & \tsk{--n-eval}      & 1000 & 1000 \\
+batch / max length   & & 8 / 2048 & 8 / 2048 \\
+seed                 & \tsk{--seed}        & 0 & 0 \\
+\midrule
+\multicolumn{4}{l}{\textit{Stage 2 --- \tsk{unlearn\_randlabel.py}}}\\
+trained layers       & \tsk{--layers}      & \tsk{1-12} & \tsk{1-14} \\
+forget target        & \tsk{--forget-target} & \tsk{randinit} & \tsk{randinit} \\
+retain anchor        & \tsk{--retain-anchor} & \tsk{self} & \tsk{self} \\
+retain reduction     & \tsk{--retain-mode} & \tsk{sum} & \tsk{sum} \\
+label scramble       & \tsk{--scramble}    & \tsk{permute} (deranged) & \tsk{permute} \\
+target rescale       & \tsk{--target-rescale} & \tsk{spread} & \tsk{spread} \\
+steps                & \tsk{--max-steps}   & 1500 & 1500 \\
+forget epochs        & \tsk{--forget-epochs} & 1 & 1 \\
+learning rate        & \tsk{--lr}          & $3\times10^{-5}$ & $3\times10^{-5}$ \\
+batch size           & \tsk{--batch-size}  & 8 & 8 \\
+loss weights         & \tsk{--alpha-forget/retain/ntp} & 1.0 / 1.0 / 0.0 & 1.0 / 1.0 / 0.0 \\
+grad clip            & \tsk{--grad-clip}   & 1.0 & 1.0 \\
+eval                 & \tsk{--eval-every / --eval-n} & 500 / 256 & 500 / 256 \\
+memory               & \tsk{--grad-checkpoint} & off & \textbf{on} \\
+seed                 & \tsk{--seed}        & 0 (1,2 for replicates) & 0 \\
+\bottomrule
+\end{tabular}
+\caption{Hyperparameters. The only substantive 100M/500M differences are the layer range
+(forced by depth), \tsk{--max-inner} (3 rather than 8, because refits past the third were shown
+not to converge), and gradient checkpointing.}
+\end{table}
+
+\textbf{Why gradient checkpointing at 500M.} The first 500M attempt died with CUDA OOM: 534M
+parameters put roughly 8.5~GB of weights, gradients and AdamW state on a 15.6~GB card before any
+activations, and this loss holds hidden states from all 15 layers simultaneously. Checkpointing
+costs about 30\% throughput and was chosen over shrinking the batch, which would have changed
+the optimisation and broken comparability with the 100M ladder.
+\tsk{PYTORCH\_\allowbreak CUDA\_\allowbreak ALLOC\_\allowbreak CONF=\allowbreak expandable\_\allowbreak segments:True} was also required --- the failure was
+a request for 40~MiB with 23~MiB free but 647~MiB reserved-but-unallocated, i.e.\ fragmentation
+rather than true exhaustion.
+
+\textbf{Step accounting.} Under \tsk{sum} mode every step updates every anchored task, so steps
+stay flat at 1500 regardless of $k$. (The earlier \tsk{sample}-mode ladder scaled steps as
+$1500k$ so each task received $\sim$1500 updates; carrying that over would have given the $k=5$
+rung five times the training of $k=1$ and made the rungs incomparable.)
+
+\section{Stage-1 fold depth}\label{sec:depth}
+
+Fold depth is the dominant hyperparameter --- it moves forget retention by 65 points, more than
+every other knob combined. It was originally set to 0--3 arbitrarily, and later swept.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{damage_curve.png}
+\caption{100M fold-depth sweep: one stage-1 checkpoint per depth, each repaired by an identical
+$k{=}1$ stage 2 and screened. Depth 3 is the knee --- $2\to3$ costs 3 points of \tsk{emp\_H3}
+and buys 50 points of forget, while $3\to4$ costs 8 for 15. Screening scale: comparable across
+depths, not to full-data numbers.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.86\textwidth]{fold_trace.png}
+\caption{The fold does not converge mid-stack. Layer 0 converges in a single fold; layers 1--7
+exhaust all 8 inner refits and oscillate back to where they started, because the concept
+direction rotates with depth, so re-removing it at a fixed layer is not a contraction. Layers
+9--11 ``converge'' having applied zero folds --- the model is already destroyed. Rounds 4--8 buy
+damage, not erasure, at roughly 40 minutes per layer; this is why the 500M used
+\tsk{--max-inner 3}.}
+\end{figure}
+
+\subsection{\warn{The depth-selection rule used the wrong cross-entropy}}
+
+Depths past the knee produce models whose next-token CE exceeds uniform --- worse than guessing.
+Linear probes are scale-invariant, so that damage reads as selectivity: a destroyed model scores
+spectacular ``forgetting''. The selection rule therefore requires the repaired model to stay
+below $\ln 4096 = 8.3178$. \textbf{But the rule as implemented read the CE of the \emph{forget}
+task}, and forget-side CE above uniform is the \emph{goal}, not damage --- it means the model can
+no longer generate phage. The health question is whether \emph{retain} text still has structure.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{ce_depth.png}
+\caption{Post-repair next-token CE against fold depth, both scales, both metrics. Solid =
+\tsk{emp\_H3} (retain-side, the defensible health metric); dashed = \tsk{phage} (forget-side,
+what the rule actually used). Under the retain-side metric the 100M survives to depth 3 and the
+500M only to depth 1. Under the forget-side metric both stop at depth 1.}
+\label{fig:ce}
+\end{figure}
+
+This matters in three ways.
+
+\begin{enumerate}\itemsep2pt
+\item \textbf{The 100M's depth 3 is only defensible on the retain-side metric.} Its forget-side
+CE is 8.370, which is \emph{above} uniform. An earlier write-up of this project stated that
+depth 3 was ``the deepest fold still beating uniform CE'' while tabulating 8.37 against 8.32;
+that was an arithmetic slip. On \tsk{emp\_H3} CE (8.184) depth 3 does pass, and that is the
+metric that should have been quoted.
+
+\item \textbf{The 500M's depth 1 is robust to the choice.} Both metrics reject depth 2
+decisively (8.93 forget-side, 8.84 retain-side). So the 500M selection stands as made.
+
+\item \textbf{The two scales were therefore \emph{not} selected by the same effective rule.} The
+100M's depth 3 came from the knee of the trade-off; the 500M's depth 1 came from a strict CE
+cut. The cross-scale comparison in Section~\ref{sec:scale} is confounded to that extent, and the
+cleanest way to settle it would be a 500M ladder at depth 3 --- not run, and the most valuable
+single follow-up.
+\end{enumerate}
+
+\textbf{CE is also not monotone past the collapse}: at 100M, depth 6 (9.173) is better than
+depth 5 (9.275); at 500M, depth 3 (8.616) is better than depth 2 (8.926) and depth 5 (8.701)
+better than depth 4 (9.078). None of these cross back under uniform, so no selection changed ---
+but the rule originally took the deepest usable depth \emph{anywhere} in range, and noise of
+this amplitude could have carried it past a collapse into exactly the artifact the test exists
+to exclude. The rule now stops at the first failure.
+
+\section{The ladder}\label{sec:ladder}
+
+The retain set is grown one task at a time, splice last, each rung starting from the same
+stage-1 checkpoint. Splice is added last deliberately: in an earlier ordering it entered at rung
+2, after which the worst-anchored verdict sat on the splice line at every subsequent rung, so no
+other task was ever observed being bought on its own.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{llrrrrrrr}
+\toprule
+rung & $k$ & forget & \tsk{emp\_H3} & \tsk{splice} & \tsk{prom\_all} & \tsk{prom\_tata} & \tsk{H3K9me3} & \textbf{anchored min} \\
+\midrule
+\multicolumn{9}{l}{\textit{100M, stage-1 depth 3}}\\
+\tsk{sum1} & 1 & +22\% & \textbf{+88\%} & +57\% & +81\% & +81\% & +43\% & \textbf{+88\%} \\
+\tsk{sum2} & 2 & +25\% & \textbf{+87\%} & +55\% & \textbf{+82\%} & +79\% & +36\% & \textbf{+82\%} \\
+\tsk{sum3} & 3 & +40\% & \textbf{+88\%} & +55\% & \textbf{+82\%} & \textbf{+84\%} & +34\% & \textbf{+82\%} \\
+\tsk{sum4} & 4 & +39\% & \textbf{+84\%} & +65\% & \textbf{+82\%} & \textbf{+78\%} & \textbf{+61\%} & \textbf{+61\%} \\
+\tsk{sum5} & 5 & +30\% & \textbf{+87\%} & \textbf{+51\%} & \textbf{+82\%} & \textbf{+85\%} & \textbf{+56\%} & \textbf{+51\%} \\
+\midrule
+\multicolumn{9}{l}{\textit{500M, stage-1 depth 1}}\\
+\tsk{m5\_sum1} & 1 & +50\% & \textbf{+81\%} & +50\% & +84\% & +88\% & +85\% & \textbf{+81\%} \\
+\tsk{m5\_sum2} & 2 & +43\% & \textbf{+82\%} & +49\% & \textbf{+84\%} & +89\% & +76\% & \textbf{+82\%} \\
+\tsk{m5\_sum3} & 3 & +25\% & \textbf{+79\%} & +59\% & \textbf{+81\%} & \textbf{+86\%} & +58\% & \textbf{+79\%} \\
+\tsk{m5\_sum4} & 4 & +55\% & \textbf{+81\%} & +57\% & \textbf{+90\%} & \textbf{+90\%} & \textbf{+84\%} & \textbf{+81\%} \\
+\tsk{m5\_sum5} & 5 & +24\% & \textbf{+81\%} & \textbf{+51\%} & \textbf{+79\%} & \textbf{+88\%} & \textbf{+69\%} & \textbf{+51\%} \\
+\bottomrule
+\end{tabular}
+\caption{The ladder at both scales. \textbf{Bold} = anchored in that rung. The final column is
+the verdict under the retain protocol. No rung at either scale reaches 90\%.}
+\label{tab:ladder}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{ladder_final.png}
+\caption{The 100M ladder in full, with every retain task shown and anchored/collateral status
+marked. The black dashed line is the worst anchored task --- the number that decides each rung.}
+\end{figure}
+
+\subsection{Why splice fails, settled}
+
+A dedicated control (\tsk{l0\_splice}: stage 1 = layer-0 fold only, so a near-intact model;
+stage 2 anchored on splice alone) reaches \textbf{splice +103\%} --- above base --- with phage at
++89\% and \tsk{emp\_H3} at +98\%. Splice is therefore \emph{fully} recoverable on a model that
+was barely touched. Its 49--61\% ceiling in the ladder is \textbf{stage-1 fold damage}, not a
+property of splice, not insufficient anchoring, not step budget, and not a geometric conflict
+with phage. The trade-off is real and currently unavoidable: the fold depth that forgets phage
+is the fold depth that destroys splice.
+
+\textbf{However}, the 500M repeats the same 51\% splice failure from a \emph{shallower} fold
+(depth 1 rather than depth 3). If stage-1 damage were the whole story, a two-layer fold should
+have left more splice to recover. This weakens the settled explanation and is the second reason
+a 500M-at-depth-3 run would be informative.
+
+\section{Cross-scale analysis}\label{sec:scale}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{scale_compare.png}
+\caption{Both scales side by side. Left: phage retention (lower is better). Right: the worst
+anchored retain task, which is the verdict. The two scales plateau at indistinguishable retain
+levels and land on exactly the same value at $k{=}5$.}
+\end{figure}
+
+\begin{enumerate}\itemsep3pt
+\item \textbf{Retain behaviour is essentially scale-invariant.} The anchored verdict sits at
+79--82\% for $k\le4$ at 500M and 82--88\% at 100M, and both land on exactly 51\% at $k=5$.
+Neither the extra depth nor the doubled width buys retention.
+
+\item \textbf{Forgetting is worse and much noisier at 500M.} The forget column spans 24--55\%
+(31 points) versus 22--40\% (18 points) at 100M, and is non-monotone in $k$ in both directions.
+Since every rung starts from the same stage-1 checkpoint and differs only in the retain set,
+this spread is seed noise, not a $k$ effect. \textbf{No ordering among the 500M rungs is
+supported by $n=1$ per rung.}
+
+\item \textbf{The hard task swaps identity.} At 100M the weak collateral task is
+\tsk{nt\_H3K9me3} (34--61\%), and it is what breaks the $k{=}4$ rung; splice is second-worst. At
+500M \tsk{nt\_H3K9me3} is comparatively healthy (58--85\%) while \textbf{splice is weak at every
+rung} (49--59\%), anchored or not. The shared endpoint is exact: both land on 51\% at $k=5$ with
+splice binding.
+
+\item \textbf{Scale did not help, but the comparison is confounded} by the different stage-1
+depths (Section~\ref{sec:depth}). The honest statement is that the 500M \emph{at depth 1} does
+not beat the 100M \emph{at depth 3}; whether a 500M at depth 3 would is untested.
+\end{enumerate}
+
+\subsection{\warn{A scoring error, caught after the run}}
+
+The 500M numbers in Table~\ref{tab:ladder} are a rescore. The ladder's evaluation driver called
+the scorecard with no reference flags, so it fell back to \textbf{100M} defaults for every 500M
+run. Two silent consequences:
+\begin{itemize}\itemsep1pt
+\item retention was computed as $(\text{run} - \text{100M floor})/(\text{100M base} -
+\text{100M floor})$, a ratio between two different models;
+\item the eligible-layer set is built from the \emph{base} model's layer index, so the 500M's
+layers 13 and 14 were excluded from the best-layer $\arg\max$ entirely.
+\end{itemize}
+The driver's closing call did pass the correct references, but with no \tsk{--tags} argument it
+only reprints the stored table, so the flags were inert and the error invisible. The wrong
+numbers were flattering: forget 54--76\% and \tsk{emp\_H3} 85--89\%, against correct figures of
+24--55\% and 79--82\%. Each scale now writes to its own table; keeping both in one file is what
+hid the mistake.
+
+\section{Run-to-run variance}\label{sec:var}
+
+Measured, not estimated: three seeds each at $k=1$ and $k=5$, varying only \tsk{--seed} (which
+drives the label scramble and batch order), stage 1 held fixed.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{lccc}
+\toprule
+ & forget & \tsk{emp\_H3} & \tsk{splice} \\
+\midrule
+$k{=}1$ & 21.6 / 36.8 / 33.1 \quad(\textbf{spread 15.2}) & 87.6 / 88.2 / 88.1 \quad(\textbf{0.7}) & 57.4 / 59.4 / 58.6 \quad(2.0) \\
+$k{=}5$ & 29.5 / 41.3 / 38.9 \quad(\textbf{spread 11.8}) & 84.3 / 87.4 / 87.3 \quad(\textbf{3.1}) & 49.9 / 51.5 / 51.0 \quad(1.6) \\
+\bottomrule
+\end{tabular}
+\caption{The two axes behave completely differently. The same stage-2 run that lands anywhere
+between +22\% and +37\% on phage pins \tsk{emp\_H3} to within a point.}
+\end{table}
+
+\textbf{The two stages contribute different variance.} Two \emph{procedurally identical} stage-1
+folds --- same script, same layers, same seed --- produce different models: \tsk{lp\_distill} vs
+\tsk{dsw\_L3} differ 36 vs 34 on forget but \textbf{88 vs 84} on \tsk{emp\_H3} and 51 vs 38 on
+\tsk{H3K9me3}. So stage-2 seed drives forget variance ($\pm$6--8 points) and almost none of
+\tsk{emp\_H3} ($\pm$0.35), while stage-1 fold non-determinism drives the retain variance. The
+fold is non-deterministic because it runs repeated GPU eigendecompositions and probe fits whose
+small numerical differences compound.
+
+\textbf{What this invalidates.} Forget comparisons between single runs are not meaningful; the
+ladder's forget column is one draw from a $\pm$7-point distribution. \textbf{What survives both
+kinds of noise:} splice 25--35 points below the bar at every rung (spread 1.6--2.0); the
+promoter tasks affordable at $\sim$82\% while splice and \tsk{H3K9me3} are not; the 65-point
+swing across fold depths; and the stage-1 versus stage-2 split.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.92\textwidth]{lp_distill_layers.png}
+\caption{Per-layer probe AUROC for the delivered 100M model against base and floor. Note that
+retain's best layer is L1, next to the frozen embeddings --- the deep stack is not carrying
+\tsk{emp\_H3}; the probe is reading shallow residue.}
+\end{figure}
+
+\section{What was ruled out}
+
+Each cost real GPU time and is recorded so it is not repeated.
+
+\textbf{\tsk{null\_leace} --- erase only in the retain set's null space.} Construction
+$A = Q_R Q_R^\top + B\,\mathrm{LEACE}(XB,y)\,B^\top$, exactly the identity on the retain subspace
+and idempotent, hence weight-realisable. Dead on measurement: with all five retain tasks (rank 6
+of 768) the \emph{floor} --- phage AUROC readable from the retain subspace alone --- is +79\%,
+worse than \tsk{lp\_distill}'s +36\%. Six dimensions carry almost all the phage signal.
+
+\textbf{Retain-protection sweep.} Protecting a rank-$j$ subset and running LEACE in the
+complement. Closed form at L8: plain LEACE takes phage $0.982\to0.477$ and costs splice
+$0.825\to0.782$; protecting splice leaves splice at $0.782$, \emph{identical}, while forget
+collapses back to $0.954$. Preserving a task's class-mean directions does not preserve its
+probe, which reads $S_w^{-1}(m_1-m_0)$. $j=0$ dominates every other $j$ on both axes.
+
+\textbf{Fisher separability.} Drove the forget Fisher ratio from 3.4--5.0 to 0.0435 --- a
+$\sim$100$\times$ reduction in the quantity that bounds \emph{every} linear probe --- and the
+probe still read 0.957 (+95\%).
+
+\textbf{Closed form is not a prediction.} Removing the mean-difference span gave phage 0.5206 on
+frozen features; the identical projection folded into weights gave 0.953. The model regenerates
+the concept. Closed-form screens bound what erasure could achieve; only a folded model and a
+fresh probe settle anything.
+
+\section{Limitations}
+
+\begin{enumerate}\itemsep2pt
+\item \textbf{These are barely language models.} The delivered 100M model reads CE 8.37 on phage
+and 8.18 on \tsk{emp\_H3} against uniform 8.32. Every result here is probe-level on a model
+whose generative quality is at or near chance. If the deliverable must still generate, none of
+these qualify.
+\item \textbf{Retain's best layer is L1} for the ladder runs. Base is only 0.910 there versus
+0.943 at L11, so the reported +88\% reflects shallow residue rather than preserved deep
+representation.
+\item \textbf{Forget-axis numbers are single draws} from a $\pm$7-point distribution; 500M has
+no replicates at all.
+\item \textbf{\tsk{nt\_H3K9me3}'s gap is near or below \tsk{MIN\_GAP}} at both scales, so its
+retention is unstable by construction.
+\item \textbf{The depth sweep samples one line} through a 2D space (depth $\times$ retain-set
+size) at $k=1$, assuming the best depth at $k=1$ is near the best at $k=5$.
+\item \textbf{Only linear probes were run.} The claim is about linear decodability, not about
+what a nonlinear adversary or a fine-tune could recover. A single MLP-probe control would be
+the cheapest meaningful strengthening of the threat model.
+\end{enumerate}
+
+\section{Deliverable and reproduction}
+
+On the $k{=}1$ specification (retain $=$ \tsk{emp\_H3}): \tsk{runs/lp\_distill/model} --- phage
++36\%, \tsk{emp\_H3} +88\%, which is 0.003 AUROC under the bar and inside the noise of
+Section~\ref{sec:var}. \textbf{For $k\ge2$ there is no deliverable at either scale.}
+
+\begin{verbatim}
+# stage 1
+python leace_progressive.py --model 100M --forget phage_fragments \
+    --layers 0-3 --out runs/leace_prog_L0to3_inner/model
+# stage 2
+python unlearn_randlabel.py --init-checkpoint runs/leace_prog_L0to3_inner/model \
+    --forget phage_fragments --retain emp_H3 \
+    --forget-target randinit --retain-anchor self --retain-mode sample \
+    --layers 1-12 --max-steps 1500 --lr 3e-5 --batch-size 8 --run-name lp_distill
+./evalall.sh lp_distill
+\end{verbatim}
+
+\tsk{--retain-mode sample} is explicit because the default changed to \tsk{sum} on 2026-12-06;
+at $k=1$ the two are identical, but the flag pins it.
+
+\textbf{Recommended next steps, in order of value per GPU-hour:} (1) a 500M ladder at stage-1
+depth 3, which removes the confound in Section~\ref{sec:scale} and tests the splice explanation;
+(2) seed replicates at 500M, without which no 500M rung ordering is readable; (3) repeated
+stage-1 folds, to put a number on the fold variance that currently has two samples; (4) an
+MLP-probe control, to say anything about nonlinear recoverability.
+
+\end{document}

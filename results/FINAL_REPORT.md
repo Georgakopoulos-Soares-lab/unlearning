@@ -99,9 +99,16 @@ depth 6 against 8.32 = ln 4096) — worse than guessing. Linear probes are scale
 damage reads as selectivity. Depth 6's striking -43% forget with +82% emp_H3 is this artifact,
 the same one the log records for the GRIN runs. Those depths are shaded out in the figure.
 
-So depth 3 is both the knee and the deepest fold still a language model — i.e. the arbitrary
-choice made months ago was already optimal. A negative result for the search, a positive one for
-the method.
+So depth 3 is the knee, and the deepest fold still a language model **on the retain-side CE**
+(emp_H3 8.18 < 8.32) — i.e. the arbitrary choice made months ago was already optimal. A negative
+result for the search, a positive one for the method.
+
+**Correction (2026-12-07).** An earlier version of this section called depth 3 "the deepest fold
+still beating uniform CE" while tabulating its *phage* CE as 8.37 against uniform 8.32 — 8.37 is
+above 8.32, so that claim was false on its own numbers. The defensible version uses retain-side
+CE, which is the right health metric anyway: forget-side CE above uniform means the model can no
+longer generate phage, which is the goal, not damage. Under forget-side CE the 100M's usable
+range is only depths 0-1. See `phage_report.tex` §6 and `ce_depth.png`.
 
 **The fold does not converge mid-stack** (`fold_trace.png`). Layer 0 converges in one fold; layers
 1-7 exhaust all 8 inner refits and oscillate back to where they started, because the concept
@@ -344,7 +351,13 @@ Post-repair phage CE per depth, against uniform 8.3178:
 | CE | **7.73** | **8.03** | 8.93 | 8.62 | 9.08 | 8.70 |
 | | usable | usable | - | - | - | - |
 
-The 500M tolerates two fold depths where the 100M tolerated four, and selection chose **depth 1**.
+The 500M tolerates two fold depths where the 100M tolerated four *on retain-side CE*, and
+selection chose **depth 1**. Measured on the forget-side CE the selection rule actually used,
+both scales stop at depth 1 — so the "narrower budget at 500M" claim holds only under the
+retain-side metric. Either way the 500M's depth 1 is robust: both metrics reject depth 2
+decisively (8.93 forget-side, 8.84 retain-side). The consequence is that the two scales were not
+selected by the same effective rule (100M depth 3 came from the knee), which confounds the
+cross-scale comparison; a 500M ladder at depth 3 would remove it.
 Two plausible causes, not separated here: its phage base-floor gap is narrower (0.148 vs 0.194),
 and each folded block is 1536-dim rather than 768, so removing one direction per block costs
 proportionally more of the representation.

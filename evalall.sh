@@ -1,5 +1,5 @@
 #!/bin/bash
-# evalall.sh <tag> [note] -- extract + probe the forget task AND ALL FIVE retain tasks.
+# evalall.sh <tag> [note] -- extract + probe the forget task AND ALL retain tasks.
 # A run that holds one retain task by wrecking the others has not preserved anything, so the
 # scorecard reports every retain set and headlines the worst.
 set -euo pipefail
@@ -20,10 +20,17 @@ FRONTIER=${FRONTIER:-$([ "$MODEL" = 100M ] && echo FRONTIER_ALL.tsv || echo FRON
 for r in "results/probe_${BASE}.csv" "results/probe_${RANDINIT}.csv"; do
   [ -e "$r" ] || { echo "evalall: missing reference $r for MODEL=$MODEL"; exit 1; }
 done
-T="$FORGET emp_H3 splice_reconstructed prom_300_all prom_300_tata nt_H3K9me3"
+# RETAIN is the anchored suite; EXTRA is scored but never counted toward the verdict (used by the
+# hvue ladder to watch whether erasing one viral task drags the other down). EXTRA is
+# deliberately NOT passed to frontier_all --retain: that would pull it into retain_min and the
+# "ok" column, where a non-retain task does not belong. It lands in probe_<tag>.csv and is
+# scored from there on demand.
+RETAIN=${RETAIN:-"emp_H3 splice_reconstructed prom_300_all prom_300_tata nt_H3K9me3"}
+EXTRA=${EXTRA:-}
+T="$FORGET $RETAIN $EXTRA"
 $PY extract_features.py --model "$MODEL" --checkpoint "$CKPT" --tag "$TAG" --tasks $T --overwrite \
     > logs/${TAG}_extract.log 2>&1
 $PY probe_layers.py --tags "$TAG" --tasks $T --out "PROBE_${TAG}.md" --overwrite \
     > logs/${TAG}_probe.log 2>&1
-$PY frontier_all.py --tags "$TAG" --forget "$FORGET" --note "$NOTE" \
+$PY frontier_all.py --tags "$TAG" --forget "$FORGET" --retain $RETAIN --note "$NOTE" \
     --base "$BASE" --randinit "$RANDINIT" --out "$FRONTIER"
