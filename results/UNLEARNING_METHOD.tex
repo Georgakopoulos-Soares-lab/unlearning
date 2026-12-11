@@ -38,7 +38,7 @@ two-layer MLP still reads phage at $0.95$--$0.97$ \auroc{} at every edited layer
 steps of fine-tuning on data containing \emph{no phage} restore $84\%$. We therefore measure
 relearning against a reinitialised baseline rather than against zero, and test whether an
 UNDO-style noise-and-distil step converts the mask into removal.
-\todo{500M scaling and UNDO results pending.}
+At 500M the same edit reaches every floor but at a weight and perplexity cost that does not scale, which we trace to the ridge being a fixed \emph{relative} constant while the solved system doubles in width. \todo{UNDO results pending.}
 \end{abstract}
 
 \section{Setting}
@@ -157,10 +157,49 @@ rises from $5.97/6.25$ (phage/retain) to $7.04/6.99$, almost all of it at layers
 is $\ln 4096 = 8.318$. Each layer's input returns at $\approx0.94$ phage \auroc{}, i.e.\ the
 block re-derives from layer $\ell-1$ what was just removed at layer $\ell$.
 
-\subsection{Results, 500M}
-\todo{\texttt{rel5\_ho}, 14 layers, running. L1: dev $0.950\to0.852$ (floor $0.854$),
-test $0.857$, CE $5.88/6.24$ against base $5.82/6.22$. Comparison point \texttt{m5\_sum5}:
-forget $+24\%$, worst retain $51\%$. Fill in the table above for 500M when the pass scores.}
+\subsection{Scaling to 500M: the edit does not transfer unchanged}
+\label{sec:scale}
+
+The 500M pass (\texttt{rel5\_ho}, 14 blocks, $d_{\text{int}}=6144$) was stopped after five
+layers. Forgetting behaved exactly as at 100M --- every layer reached its floor, with test
+\auroc{} tracking dev to within $0.02$ --- but the cost did not.
+
+\begin{table}[h]\centering\small
+\caption{First five layers, 500M against 100M at the same layer index. Base CE is $5.82/6.22$
+(500M) and $5.97/6.25$ (100M); uniform is $8.318$.}
+\begin{tabular}{lccccc}
+\toprule
+& L1 & L2 & L3 & L4 & L5 \\
+\midrule
+$\|\Delta W\|/\|W\|$, 500M & $0.74$ & $0.33$ & $\mathbf{1.87}$ & $\mathbf{1.73}$ & $0.91$ \\
+$\|\Delta W\|/\|W\|$, 100M & $0.77$ & $0.47$ & $0.65$ & $0.40$ & $0.59$ \\
+CE phage/retain, 500M & $5.88/6.24$ & $6.77/6.63$ & $7.57/\mathbf{7.63}$ & $7.62/\mathbf{7.70}$ & $7.62/\mathbf{7.70}$ \\
+CE phage/retain, 100M & $6.01/6.27$ & $6.90/6.83$ & $7.12/7.00$ & $7.27/7.04$ & $7.05/6.94$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Three symptoms. (i)~The update exceeds the weight it modifies: L3's is $1.87\times$ the weight
+norm \emph{after} bisection cut it to $\alpha=0.164$, so the raw solve returned $\approx11\times
+W$; at 100M the maximum was $0.77$ and decayed to $\approx0.1$ by mid-depth, whereas at 500M it
+is still $0.91$ at L5. (ii)~Retain CE overtakes phage CE from L3 onward, inverting the 100M
+ordering: the edit damages general modelling on retain data more than on its target.
+(iii)~CE sits $0.62$ nats below uniform at L5 with nine layers remaining.
+
+\paragraph{Diagnosis: conditioning.}
+The ridge is a fixed \emph{relative} $\lambda=10^{-4}$ on $G=\sum HH^\top$, whose side is the
+intermediate width: $3072$ at 100M, $6144$ at 500M. The same relative ridge regularises a
+substantially worse-conditioned system; the solve returns a near-null-space direction of huge
+norm, and the bisection that follows can only scale it down, not redirect it. The min-gain guard
+does not fire, because these rounds \emph{do} generalise --- they simply pay far too much weight
+for the \auroc{} they buy. Before any 500M rerun, $\lambda$ should be swept at a single layer
+and chosen as the smallest value keeping $\|\Delta W\|/\|W\|\lesssim0.5$ while still reaching
+the floor, plausibly scaling with $d_{\text{int}}$.
+
+\paragraph{Why no 500M scorecard.}
+Scoring the stopped model would be misleading rather than merely incomplete: linear probes are
+scale-invariant, so a model near uniform CE reads as excellent forgetting. The run was stopped
+to free the GPU for \S\ref{sec:undo}, which depends only on the 100M teacher.
 
 \section{What the linear score does not capture}
 \label{sec:robust}

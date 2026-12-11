@@ -1,7 +1,8 @@
 # Regression-edit erasure: replacing the fold with layer-wise least-squares edits
 
-**Status:** `rel_ho` finished (verdict A, but forgetting is linear only: see below); `rel5_ho`
-(500M, same settings) is running. All scores are in
+**Status:** `rel_ho` finished (verdict A, but forgetting is linear only: see below). `rel5_ho`
+(500M) was stopped at L6 of 14: it reaches every floor but at a weight and CE cost that does not
+scale (see below). The UNDO sweep is running. All scores are in
 `FRONTIER_REGEDIT_100M.tsv`, kept separate from the fold-ladder tables (`FRONTIER_ALL.tsv`,
 `FRONTIER_500M.tsv`, `FRONTIER_OC_*`).
 
@@ -173,9 +174,52 @@ Next options:
 - Make the regression target nonlinear, by erasing with respect to an MLP adversary instead of
   LEACE.
 
+## `rel5_ho`: 500M, stopped at L6 -- the method does not transfer unchanged
+
+Stopped deliberately 12-11 11:30, five of fourteen layers done, to free the GPU for the UNDO
+sweep (the decisive experiment, which depends only on `rel_ho`). Log kept at
+`logs/rel5_ho_partial_L1toL5.log`. The five layers are enough to show the scaling problem.
+
+| | L1 | L2 | L3 | L4 | L5 |
+|---|---|---|---|---|---|
+| floor | 0.854 | 0.829 | 0.812 | 0.803 | 0.797 |
+| dev before -> after | 0.950 -> 0.852 | 0.971 -> 0.829 | 0.971 -> 0.809 | 0.953 -> 0.800 | 0.943 -> 0.797 |
+| test | 0.857 | 0.828 | 0.808 | 0.791 | 0.796 |
+| rounds (last alpha) | 1 (0.797) | 1 (0.867) | 3 (0.164) | 1 (0.891) | 1 (0.633) |
+| \|dW\|/\|W\| 500M | 0.74 | 0.33 | **1.87** | **1.73** | 0.91 |
+| \|dW\|/\|W\| 100M, same layer | 0.77 | 0.47 | 0.65 | 0.40 | 0.59 |
+| CE phage/retain 500M | 5.88/6.24 | 6.77/6.63 | 7.57/**7.63** | 7.62/**7.70** | 7.62/**7.70** |
+| CE phage/retain 100M | 6.01/6.27 | 6.90/6.83 | 7.12/7.00 | 7.27/7.04 | 7.05/6.94 |
+
+Base CE is 5.82/6.22 at 500M and 5.97/6.25 at 100M; uniform is 8.318.
+
+**Forgetting works; the cost does not.** Every layer reached its floor, as at 100M. But:
+
+1. **The edits exceed the weights.** L3's update is 1.87x the weight norm *after* bisection cut
+   it to alpha = 0.164, so the raw solve returned roughly 11x W. At 100M the maximum was 0.77
+   and it decayed to ~0.1 by mid-depth; at 500M it is still 0.91 at L5 and not decaying.
+2. **Retain CE overtakes phage CE** from L3 on (7.70 vs 7.62). At 100M retain stayed below
+   phage at every layer. The edit is hurting general modelling on retain data *more* than on the
+   data it targets, which is the wrong way round.
+3. **CE is 0.62 nats from uniform at L5**, with nine layers still to go. At 100M it plateaued
+   near 7.0 and stayed there.
+
+**Diagnosis: conditioning, not the method.** The ridge is a fixed relative `--lam 1e-4` on
+`G = sum H H^T`, whose side is the intermediate width: 3072 at 100M, **6144** at 500M. The
+same relative ridge regularises a much larger and worse-conditioned system, the solve returns a
+near-null-space direction with an enormous norm, and bisection then has to scale it to a few
+percent -- which still leaves `|dW| > |W|`. The min-gain guard does not catch this: the rounds
+*do* generalise (test tracks dev to 0.005-0.02), they just cost far too much weight to do it.
+
+**Before rerunning 500M:** sweep `--lam` upward (1e-3, 1e-2) at a single layer and pick the
+smallest ridge that keeps `|dW|/|W|` below ~0.5 while still reaching the floor; consider scaling
+lam with `d_int`. A rerun at the current setting would spend ~17 h to produce a model near
+uniform CE, whose probe scores would be unreadable for the reason this project has hit before:
+linear probes are scale-invariant, so a wrecked model reads as excellent forgetting.
+
 ## Caveats
 
-- Single runs. 100M only so far; `rel5_ho` (500M, 14 layers, started 12-11 05:18) is running, with
-  an estimated 10–14 h for the editing pass.
+- Single runs. 100M complete; 500M stopped at L6 of 14 (see above), so there is no 500M
+  scorecard for this method.
 - The guarantee is linear and does not survive fine-tuning (see above).
 - Stage 1 sees unlabeled inputs of all five retain tasks, so it is k = 5 by construction.
