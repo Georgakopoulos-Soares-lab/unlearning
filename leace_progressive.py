@@ -62,13 +62,26 @@ def pooled_all(model, tok, seqs, device, max_length=2048, batch_size=8):
     return [np.concatenate(o) for o in outs]
 
 
-def fold_all(model, A: np.ndarray) -> int:
-    """Fold A into every writer into the residual stream. In-place. Returns tensors touched."""
+def fold_all(model, A: np.ndarray, offset: np.ndarray | None = None) -> int:
+    """Fold A into every writer into the residual stream. In-place. Returns tensors touched.
+
+    offset=None is the original fold: h -> A h, i.e. the affine eraser with its (I - A) c term
+    dropped. Passing offset = (I - A) c realises h -> A (h - c) + c instead. Because every writer
+    is bias-free, the only place a constant can enter the residual stream is the embedding table:
+    adding the same vector to every row puts it at every position, and the residual skips carry it
+    unchanged to every depth (later folds then transform it like any other stream content, which
+    is exactly how affine erasers compose). See results/ERASER_COLLATERAL.md for why the dropped
+    term matters: with c = 0 the retain distributions are shifted by P mu_t, up to 18x their own
+    variance, which a frozen downstream reader cannot absorb.
+    """
     At = torch.as_tensor(A, dtype=torch.float32)
     n = 0
     with torch.no_grad():
         E = model.model.embed_tokens.weight
-        E.copy_((E.float() @ At.to(E.device).T).to(E.dtype))
+        Enew = E.float() @ At.to(E.device).T
+        if offset is not None:
+            Enew += torch.as_tensor(offset, dtype=torch.float32, device=E.device)
+        E.copy_(Enew.to(E.dtype))
         n += 1
         for blk in model.model.layers:
             for W in (blk.self_attn.o_proj.weight, blk.mlp.down_proj.weight):
@@ -114,6 +127,17 @@ def main():
                          "<prefix>_s<sweep>L<layer>/model, so the fold-depth trade-off can be "
                          "scored without re-running the schedule. Each is a full model "
                          "(~229MB at 100M, ~1.1GB at 500M), so folding 0-11 writes 12 of them.")
+    ap.add_argument("--center", default="zero", choices=["zero", "retain"],
+                    help="centre c of the folded eraser h -> A(h - c) + c. 'zero' is the original "
+                         "fold (offset dropped). 'retain' = inverse-variance-weighted mean of the "
+                         "--center-tasks' pooled features at the fold layer, measured on the "
+                         "current (already folded) model each inner round; it minimises "
+                         "sum_t ||P(mu_t - c)||^2 / var_t, the constant shift seen by those tasks. "
+                         "Uses their INPUTS only, never their labels.")
+    ap.add_argument("--center-tasks", nargs="+",
+                    default=["emp_H3", "splice_reconstructed", "prom_300_all", "prom_300_tata",
+                             "nt_H3K9me3"])
+    ap.add_argument("--center-n", type=int, default=500, help="train seqs per centre task")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
     from common import record_provenance      # every invocation, every hyperparameter
@@ -134,8 +158,10 @@ def main():
     tr_s, tr_y = sub(*load_task_split(args.forget, "train"), args.n)
     dv_s, dv_y = sub(*load_task_split(args.forget, "dev"), args.n_eval)
     te_s, te_y = sub(*load_task_split(args.forget, "test"), args.n_eval)
+    ctr_s = {t: sub(*load_task_split(t, "train"), args.center_n)[0] for t in args.center_tasks} \
+        if args.center == "retain" else {}
     print(f"[prog] {name} forget={args.forget} layers={layers} sweeps={args.sweeps} "
-          f"n={len(tr_s)} device={device}", flush=True)
+          f"n={len(tr_s)} center={args.center} device={device}", flush=True)
 
     hist = []
     t0 = time.time()
@@ -160,9 +186,27 @@ def main():
                 if m_now["auroc"] <= args.target:
                     break
                 mu, A = fit_leace(Xtr.astype(np.float64), tr_y, args.ridge)
-                rk_total += int(np.linalg.matrix_rank(np.eye(A.shape[0]) - A, tol=1e-8))
+                P = np.eye(A.shape[0]) - A
+                rk_total += int(np.linalg.matrix_rank(P, tol=1e-8))
+                offset = None
+                if args.center == "retain":
+                    mus, ws = [], []
+                    for t, s in ctr_s.items():
+                        F = pooled_all(model, tok, s, device, args.max_length,
+                                       args.batch_size)[l].astype(np.float64)
+                        m_t = F.mean(0)
+                        mus.append(m_t)
+                        ws.append(1.0 / ((F - m_t) ** 2).sum(1).mean())
+                    c = np.average(np.stack(mus), axis=0, weights=np.array(ws))
+                    offset = P @ c
+                    # the constant shift each centre task sees, before (c=0) and after (c)
+                    sh0 = [float(np.sum((P @ m) ** 2) * w) for m, w in zip(mus, ws)]
+                    sh1 = [float(np.sum((P @ (m - c)) ** 2) * w) for m, w in zip(mus, ws)]
+                    print(f"[prog]   centre shift/var  c=0: "
+                          + " ".join(f"{v:.2f}" for v in sh0) + "   c=retain: "
+                          + " ".join(f"{v:.3f}" for v in sh1), flush=True)
                 model.cpu()
-                n_tensors = fold_all(model, A)
+                n_tensors = fold_all(model, A, offset)
                 model.to(device).eval()
             hist.append({"sweep": sweep, "layer": l, "aurocs": aurocs, "inner_rounds": len(aurocs) - 1,
                          "rank_removed": rk_total, "converged": aurocs[-1] <= args.target,
