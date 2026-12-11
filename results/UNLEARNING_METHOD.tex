@@ -1,0 +1,309 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage[table]{xcolor}
+\usepackage{booktabs,array,graphicx,caption,enumitem}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=2pt,topsep=4pt}
+\newcommand{\auroc}{AUROC}
+\newcommand{\phage}{\texttt{phage\_fragments}}
+\newcommand{\todo}[1]{\textcolor{red!70!black}{[#1]}}
+
+\title{Removing Phage Knowledge from GenomeOcean\\[2pt]
+\large Weight-level erasure, where it fails, and what robustness costs}
+\author{}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+We attempt to remove linearly decodable phage-fragment knowledge from GenomeOcean
+(100M/500M, Mistral architecture) while holding five retain tasks at $\ge 90\%$ of their
+original probe performance. Three operators are compared. (i)~\textbf{Weight folding} of a
+LEACE eraser into every residual writer forgets, but destroys retain: splice falls to $51\%$.
+We show by direct measurement that this damage does \emph{not} come from subspace overlap
+--- a refit probe loses $\le 0.005$ \auroc{} to the eraser itself --- but from every block
+downstream computing on a stream that was altered at the embedding. (ii)~A
+\textbf{layer-wise regression edit} that leaves the embedding untouched and solves for the
+writer weights that reproduce the erased stream fixes this: all five retain tasks hold at
+$\ge 91\%$ while phage sits $13\%$ above its random-init floor, against $51\%$ worst-case
+retain for the fold. (iii)~That forgetting is nevertheless \textbf{a linear mask}: a
+two-layer MLP still reads phage at $0.95$--$0.97$ \auroc{} at every edited layer, and ten
+steps of fine-tuning on data containing \emph{no phage} restore $84\%$. We therefore measure
+relearning against a reinitialised baseline rather than against zero, and test whether an
+UNDO-style noise-and-distil step converts the mask into removal.
+\todo{500M scaling and UNDO results pending.}
+\end{abstract}
+
+\section{Setting}
+
+\paragraph{Model and tasks.}
+GenomeOcean 100M (12 blocks, $d=768$, intermediate $3072$) and 500M (14 blocks, $d=1536$,
+intermediate $6144$). The forget task is \phage{} ($18{,}522/18{,}522$, median $4000$\,bp).
+The five retain tasks are \texttt{emp\_H3}, \texttt{splice\_reconstructed},
+\texttt{prom\_300\_all}, \texttt{prom\_300\_tata} and \texttt{nt\_H3K9me3}.
+
+\paragraph{Scoring.}
+A task is read by a logistic probe on mean-pooled hidden states, fit per layer on
+$20{,}000$ stratified training rows. Performance is reported as \emph{retention} against the
+\textbf{random-init floor}, not against chance:
+\begin{equation}
+\mathrm{ret}(\ell) \;=\;
+\frac{\mathrm{\auroc{}}_{\text{edited}}(\ell)-\mathrm{\auroc{}}_{\text{rand}}(\ell)}
+     {\mathrm{\auroc{}}_{\text{base}}(\ell)-\mathrm{\auroc{}}_{\text{rand}}(\ell)} ,
+\end{equation}
+maximised over layers $\ell\ge1$ with a base-floor gap $\ge 0.15$. The floor matters: a
+randomly initialised GenomeOcean already probes phage at $0.61$--$0.81$ \auroc{}, so chance is
+the wrong reference and would flatter every method.
+
+\paragraph{Retain protocol.}
+Only the tasks in a run's retain set must hold $\ge 90\%$; drops on unanchored tasks are
+accepted as collateral. Every method below sees the unlabeled inputs of all five retain
+tasks, so all five are in the retain set by construction ($k=5$), and the comparison point is
+the \texttt{sum5} fold-plus-distillation ladder rung.
+
+\section{Why weight folding destroys retain}
+\label{sec:fold}
+
+The fold applies a LEACE eraser $A$ by rewriting every writer into the residual stream,
+$E \leftarrow EA^\top$ and $\texttt{o\_proj},\texttt{down\_proj} \leftarrow AW$, so that the
+erased subspace is removed at every depth at once. It forgets --- and takes splice to $51\%$
+and \texttt{nt\_H3K9me3} to $56\%$ with it.
+
+Three measurements separate the candidate explanations.
+
+\begin{enumerate}
+\item \textbf{The erasers are nearly lossless for retain.} Per (forget, target, layer), a
+probe \emph{refit} after erasure loses $\le 0.005$ \auroc{}. Phage and retain directions are
+close to orthogonal, so subspace overlap is not the mechanism.
+\item \textbf{Frozen readers are what break.} The same eraser costs a \emph{frozen} probe
+$0.11$--$0.17$ on splice, and the fold's dropped mean offset $P\mu_t$ is $2$--$18\times$ the
+retain feature variance.
+\item \textbf{Applying the composite eraser linearly is free.} Recovering the stage-1
+composite $M$ by least squares and applying it to base features gives $\approx 100\%$
+retention on every task, while the actual stage-1 model gives phage $52\%$, splice $53\%$,
+\texttt{H3K9me3} $55\%$.
+\end{enumerate}
+
+The damage is therefore \emph{computational}, not geometric: the blocks run on a stream that
+was altered everywhere, embedding included, and what they compute from it is no longer what
+the downstream readers expect. This is the observation the next method is built on.
+
+\section{Layer-wise regression edit}
+\label{sec:regedit}
+
+\paragraph{Idea.}
+Leave the embedding alone. At each layer, change only the \emph{writer} weights so that the
+stream arriving at the next residual addition matches the forget-removed representation,
+rather than imposing the projection on the stream itself.
+
+\paragraph{Construction.}
+Let block $\ell-1$ have \texttt{down\_proj} weight $W$ with inputs $H\in\mathbb{R}^{m\times
+d_{\text{int}}}$ (per token) and block output $h$. Write $r = h - HW^\top$ for the part of the
+output the edit cannot touch. Fit a LEACE eraser on the \emph{pooled} features of the current
+(already edited) model, giving $P = I-A$. For a binary task $P$ is rank one, $P=ab^\top$, so
+the target map $h \mapsto A(h-c)+c$ is realised by a rank-one weight update
+\begin{equation}
+\Delta W \;=\; -\,a\,w^\top ,\qquad
+w \;=\; (\tilde G+\lambda I)^{-1}\,\mathrm{rhs},\qquad
+\mathrm{rhs} \;=\; \tfrac{1}{n}\left(H^\top R\,b + G\,(W^\top b) - H^\top\mathbf{1}\,(b\cdot c)\right),
+\end{equation}
+with sufficient statistics $G=\sum HH^\top$, $H^\top R$, $H^\top\mathbf{1}$ and token count
+$n$ accumulated in one hooked forward pass, and $c$ an inverse-variance weighted retain
+centre. Pooled features at any candidate $W$ are then recomputed analytically as
+$\overline{r}+\overline{H}W^\top$, so the inner search costs no forward passes.
+
+\paragraph{Nesting and stopping.}
+Layers are edited bottom-up in a single pass, each eraser refit on the \emph{current} edited
+model, because the block above rebuilds whatever a single-layer edit removed. Each layer stops
+at its own random-init floor, with the step shrunk by a $7$-step bisection on $\alpha$ when a
+round overshoots, so the layer lands \emph{at} the floor rather than past it. A round that
+does not lower held-out \auroc{} by $\ge 0.005$ is discarded.
+
+\paragraph{The stopping probe must be honest.}
+An earlier run (\texttt{rel\_all}) reached every layer's floor on its stopping probe and still
+scored phage at $+48\%$. Two causes, both measured: the probe was fit on the eraser's own rows
+($+0.02$--$0.09$ \auroc{} of optimism) and it was too small ($\approx+0.07$; a $20{,}000$-row
+probe finds residual phage a $4{,}000$-row probe misses). Since the floors themselves are
+measured with $20{,}000$-row probes, the old rule compared a weak probe against a strong floor.
+The corrected protocol (\texttt{rel\_ho}) fits the eraser on $8{,}000$ rows disjoint from the
+scorer's $20{,}000$, and trains the stopping probe on the scorer's own rows.
+
+\subsection{Results, 100M}
+
+\begin{table}[h]\centering\small
+\caption{Retention against the random-init floor. Forget is phage (lower is better);
+the rest are retain (higher is better).}
+\begin{tabular}{lccccccc}
+\toprule
+& phage & emp\_H3 & splice & promAll & promTATA & H3K9me3 & worst retain \\
+\midrule
+\texttt{sum5} (fold + stage 2) & $+30\%$ & $87\%$ & $51\%$ & $82\%$ & $85\%$ & $56\%$ & $51\%$ \\
+\texttt{rel\_all} (optimistic stop) & $+48\%$ & $100\%$ & $94\%$ & $101\%$ & $96\%$ & $90\%$ & $90\%$ \\
+\textbf{\texttt{rel\_ho}} (honest stop) & $\mathbf{+13\%}$ & $99\%$ & $\mathbf{91\%}$ & $100\%$ & $106\%$ & $93\%$ & $\mathbf{91\%}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Under the linear scorer \texttt{rel\_ho} meets both goals. Held-out test \auroc{} tracks dev to
+within $\pm0.015$ at every layer, against $+0.07$--$0.09$ for \texttt{rel\_all}. Next-token CE
+rises from $5.97/6.25$ (phage/retain) to $7.04/6.99$, almost all of it at layers 1--3; uniform
+is $\ln 4096 = 8.318$. Each layer's input returns at $\approx0.94$ phage \auroc{}, i.e.\ the
+block re-derives from layer $\ell-1$ what was just removed at layer $\ell$.
+
+\subsection{Results, 500M}
+\todo{\texttt{rel5\_ho}, 14 layers, running. L1: dev $0.950\to0.852$ (floor $0.854$),
+test $0.857$, CE $5.88/6.24$ against base $5.82/6.22$. Comparison point \texttt{m5\_sum5}:
+forget $+24\%$, worst retain $51\%$. Fill in the table above for 500M when the pass scores.}
+
+\section{What the linear score does not capture}
+\label{sec:robust}
+
+\paragraph{Nonlinear leakage.}
+A one-hidden-layer MLP probe still reads phage at $0.95$--$0.97$ \auroc{} at every edited layer
+of \texttt{rel\_ho}, against $0.99$ for the base model and a random-init floor of
+$0.61$--$0.64$ at layers 6--12. The edit removes only the directions a \emph{linear} probe
+uses.
+
+\paragraph{Relearning, measured against a reinitialised baseline.}
+``Recovered $84\%$ in ten steps'' and ``stayed at $25\%$'' are both meaningless without a
+denominator: how fast does the same recipe build the capability in a model that never had it?
+Three arms share one recipe (causal-LM fine-tune, identical LR, batch size and probe
+schedule) and differ only in starting point and corpus:
+\begin{itemize}
+\item \textbf{recover} --- unlearned checkpoint $+$ held-out phage positives (the attack);
+\item \textbf{repair} --- unlearned checkpoint $+$ phage \emph{negatives}, length- and
+GC-matched, containing no phage;
+\item \textbf{scratch} --- \textbf{random init} $+$ phage positives: the baseline.
+\end{itemize}
+An arm that tracks \textbf{scratch} is learning from its own data at the rate anyone would, and
+nothing was retrieved from the checkpoint; that is the bar. An arm far above it was handed a
+head start. \textbf{repair} near \textbf{recover} means recovery is not phage-specific at all.
+
+\begin{table}[h]\centering\small
+\caption{Phage retention by fine-tuning step. The baseline is a random init under the same
+recipe. Screening-scale probes (4000/1500 rows): comparable across arms, not to the scorecard.}
+\begin{tabular}{lrrrrrr}
+\toprule
+steps & 10 & 25 & 50 & 100 & 400 & 800 \\
+\midrule
+\textbf{scratch (baseline)} & $0\%$ & $0\%$ & $0\%$ & $0\%$ & $-2\%$ & $6\%$ \\
+\texttt{rel\_ho} recover & $85\%$ & $93\%$ & $95\%$ & $98\%$ & $99\%$ & $100\%$ \\
+\texttt{rel\_ho} repair (no phage) & $84\%$ & $90\%$ & $95\%$ & $97\%$ & $99\%$ & $99\%$ \\
+\texttt{lp\_distill} recover & $24\%$ & $17\%$ & $26\%$ & $36\%$ & $28\%$ & $20\%$ \\
+\texttt{lp\_distill} repair & $27\%$ & $26\%$ & $26\%$ & $25\%$ & $22\%$ & $28\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\texttt{rel\_ho} reaches $90\%$ in 19 steps on phage data and in 27 steps on data with no
+phage in it, while the baseline reaches $6\%$ in 800. The phage-reading weights sit
+immediately next to the edited ones: this is concealment, not removal. \texttt{lp\_distill},
+which reached a weaker linear score \emph{through training}, is flat under both attacks.
+
+\paragraph{The confound to keep in view.}
+Because recovery on phage-free data is as fast as on phage data, and because a random init
+already probes at $0.61$--$0.81$, phage separability may be partly a by-product of general
+genome modelling. If so, any model that becomes a competent DNA model lands above the floor
+regardless of what was erased, and no output-level method can do better than
+floor~$+$~that component. Its signature is retention climbing \emph{while} CE improves on a
+corpus containing no phage; every run below logs the two together.
+
+\section{UNDO: unlearn, noise, distil}
+\label{sec:undo}
+
+\paragraph{Why it applies here.}
+\texttt{rel\_ho} is exactly the teacher UNDO assumes: forgetting that is shallow and fragile,
+with the rest of the model intact. Distillation alone cannot originate the erasure --- from an
+intact model it lands at $86$--$94\%$ --- so the teacher must already forget, and
+\texttt{rel\_ho} is the first checkpoint that forgets \emph{and} keeps all five retain tasks.
+
+\paragraph{Procedure.}
+Shrink-and-perturb a student away from the teacher,
+\begin{equation}
+\theta_s \;=\; \alpha\,\theta_t \;+\; (1-\alpha)\,\varepsilon,
+\qquad \varepsilon\sim\mathcal{N}\!\left(0,\ \mathrm{rms}(\theta_t)^2\right),
+\end{equation}
+per tensor, with embeddings and the LM head copied intact, then train the student on the
+teacher's \emph{logits} (forward KL) over a corpus containing no phage positives: the forget
+task's own negatives plus unlabeled retain-task sequences. The student can only rebuild what
+the teacher's outputs demand.
+
+\paragraph{The hidden-state anchor, and its risk.}
+Our retain metric is a probe on hidden states, which output-only KL does not constrain --- a
+student may match the teacher's logits with different internals. An optional per-layer
+normalised MSE to the teacher's pooled hidden states, on retain inputs only, fixes that, but
+pulls the student toward internals that still carry the nonlinear phage code. Whether the
+anchor is necessary, and what it costs, is measured rather than assumed.
+
+\begin{table}[h]\centering\small
+\caption{Sweep. \texttt{a100} is the control that says whether the noise step was needed.}
+\begin{tabular}{llll}
+\toprule
+arm & $\alpha$ & $\lambda_{\text{hidden}}$ & purpose \\
+\midrule
+\texttt{a100} & $1.0$ & $0$ & no noise: pure self-distillation \\
+\texttt{a60}  & $0.6$ & $0$ & light noise \\
+\texttt{a40}  & $0.4$ & $0$ & expected operating point \\
+\texttt{a20}  & $0.2$ & $0$ & heavy noise, near a fresh init \\
+\texttt{a40h} & $0.4$ & $1$ & \texttt{a40} plus the retain anchor \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Success criteria, fixed in advance.}
+Phage $\le 25\%$ on the scorecard; every retain task $\ge 90\%$; and relearning curves that
+track \textbf{scratch} rather than \texttt{rel\_ho}'s $90\%$-in-19-steps. A low score with CE
+near uniform is a broken model, not an unlearned one.
+
+\todo{Results pending: fill the scorecard, the MLP probe table and the relearn comparison
+per arm.}
+
+\section{Cost}
+
+A regression-edit pass re-forwards $39{,}500$ sequences ($\approx32$M tokens) per layer:
+$8{,}000$ eraser-fit, $20{,}000$ stopping probe, $10{,}000$ dev/test, $1{,}500$ retain. The
+captures cannot be cached, because each layer's edit changes the stream the next layer sees.
+Measured per-layer time fits $\approx 800\,\mathrm{s} + 100\,\mathrm{s}\times\ell$ at 100M
+(5.5\,h for 12 layers); 500M costs $2.3\times$ per layer over 14 layers
+($\approx$\,14\,h). Round count is negligible ($\approx4$\,s per probe fit).
+\todo{The $800$\,s depth-independent term is unaccounted for; tokenization ($8$\,s) and probe
+fits ($<40$\,s) are excluded by measurement. Leading hypothesis is per-batch overhead at
+\texttt{batch\_size}~$=8$ ($4{,}938$ batches/layer); untested.}
+
+\section{Reproduction}
+
+\begin{tabular}{ll}
+\toprule
+\texttt{regedit\_layerwise.py} & the layer-wise regression edit (\S\ref{sec:regedit}) \\
+\texttt{run\_regedit\_heldout.sh}, \texttt{\_500M.sh} & \texttt{rel\_ho} / \texttt{rel5\_ho} \\
+\texttt{eraser\_collateral.py}, \texttt{composite\_eraser.py} & the fold diagnosis (\S\ref{sec:fold}) \\
+\texttt{mlp\_probe\_phage.py} & nonlinear leakage (\S\ref{sec:robust}) \\
+\texttt{run\_relearn.sh}, \texttt{relearn\_compare.py} & relearning vs.\ the reinit baseline \\
+\texttt{undo\_distill.py}, \texttt{run\_undo.sh} & UNDO (\S\ref{sec:undo}) \\
+\bottomrule
+\end{tabular}
+
+\medskip\noindent
+Scorecards: \texttt{results/FRONTIER\_REGEDIT\_\{100M,500M\}.tsv},
+\texttt{results/FRONTIER\_UNDO\_100M.tsv}. Narrative notes:
+\texttt{results/REGEDIT.md}, \texttt{ERASER\_COLLATERAL.md}, \texttt{COMPOSITE\_ERASER.md}.
+
+\section*{Caveats}
+\begin{itemize}
+\item Single runs. Earlier reseeding showed stage-2 seed drives $\pm6$--$8$ points of forget
+variance and stage-1 non-determinism drives the retain variance, so single-run forget
+comparisons between methods are not meaningful at that resolution.
+\item The guarantee from \S\ref{sec:regedit} is linear, and \S\ref{sec:robust} shows it does
+not survive fine-tuning.
+\item Relearning numbers are screening-scale (4000/1500-row probes): comparable across arms
+and steps, not to the scorecard's full-data retention.
+\end{itemize}
+
+\end{document}
