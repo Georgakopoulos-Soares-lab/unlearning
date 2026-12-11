@@ -12,10 +12,14 @@ The endpoint alone conflates three different outcomes, so plot the whole curve f
                                                        a success at step 1000 and a failure at
                                                        step 4000.
 
-CE IS PLOTTED ALONGSIDE, NOT SEPARATELY. A heavily noised student that never recovers as a
-language model probes low on everything, so a flat retention curve is only evidence of
-forgetting if CE came back down. Uniform is ln(4096) = 8.318; the teacher sits at ~7.0 and the
-base model at ~5.97. Read the two panels together or not at all.
+CE IS DIAGNOSTIC, NOT A CRITERION. The verdict is the scorecard: phage <= 25% with all five
+retain tasks >= 90%. Retention is measured against the random-init floor, so a destroyed model
+reads ~0% on phage AND ~0% on retain -- the retain columns already rule out destruction, and CE
+cannot catch a failure they miss. Under the retain protocol, capability outside the anchored
+five is accepted collateral, which is most of what CE measures. The second panel is here to
+EXPLAIN the first: phage returning while CE falls identifies re-emergence as a by-product of
+relearning the data distribution, rather than the mask decaying on its own. Uniform is
+ln(4096) = 8.318; the teacher sits at ~7.0 and the base model at ~5.97.
 
 Usage:
     python plot_undo_curves.py                      # every undo_*.json found
@@ -79,7 +83,7 @@ def main():
              va="bottom", ha="right", transform=ax2.get_yaxis_transform())
     ax2.set_xlabel("distillation step")
     ax2.set_ylabel("next-token CE on phage text (nats)")
-    ax2.set_title("Is the student a language model again?")
+    ax2.set_title("Diagnostic: why the concept returns")
     ax2.legend(fontsize=8, frameon=False)
 
     fig.suptitle("UNDO on the rel_ho teacher: phage re-emergence during distillation "

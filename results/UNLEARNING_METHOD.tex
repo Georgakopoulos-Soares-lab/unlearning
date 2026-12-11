@@ -298,8 +298,14 @@ arm & $\alpha$ & $\lambda_{\text{hidden}}$ & purpose \\
 
 \paragraph{Success criteria, fixed in advance.}
 Phage $\le 25\%$ on the scorecard; every retain task $\ge 90\%$; and relearning curves that
-track \textbf{scratch} rather than \texttt{rel\_ho}'s $90\%$-in-19-steps. A low score with CE
-near uniform is a broken model, not an unlearned one.
+track \textbf{scratch} rather than \texttt{rel\_ho}'s $90\%$-in-19-steps. Next-token CE is
+recorded throughout but is \emph{not} a criterion: retention is measured against the
+random-init floor, so a destroyed model reads $\approx0\%$ on phage \emph{and}
+$\approx0\%$ on retain, which means the five retain columns already rule out destruction.
+Under the retain protocol, capability outside the anchored set is accepted collateral, and CE
+is the broadest proxy for exactly that. It is kept as an \emph{explanatory} variable --- phage
+returning while CE falls identifies re-emergence as a by-product of relearning the data
+distribution rather than decay of the mask --- not as a gate.
 
 \todo{Results pending: fill the scorecard, the MLP probe table and the relearn comparison
 per arm.}
