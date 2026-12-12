@@ -92,11 +92,13 @@ def main():
 
     data = {t: {a: load(t, a) for a in ARMS} for t in args.tags}
 
-    # the shared baseline
+    # the shared baseline. --scratch-tag names a tag that need NOT be in --tags (the baseline is
+    # checkpoint-independent and is usually stored under its own tag), so load it explicitly
+    # rather than looking it up in `data`.
     base_tag = args.scratch_tag
     if base_tag is None:
         base_tag = next((t for t in args.tags if data[t]["scratch"]), None)
-    scratch = data.get(base_tag, {}).get("scratch") if base_tag else None
+    scratch = load(base_tag, "scratch") if base_tag else None
     if scratch is None:
         raise SystemExit("no scratch arm found; run run_relearn.sh (arm C) first")
 
