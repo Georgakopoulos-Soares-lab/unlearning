@@ -27,6 +27,15 @@
 # that no training on DNA can preserve this erasure, whatever the objective -- which, with the
 # phage-naive reference, would say the target is ill-posed rather than the method wrong.
 #
+# KNOWN TENSION: --retain-anchor self anchors each retain sequence to its OWN BASE-MODEL feature
+# (unlearn_randlabel.py: tag = args.tag or "GenomeOcean-<model>"), i.e. toward the model that
+# still has phage. In lp_distill that was genuine repair, because the fold had wrecked retain.
+# Starting from rel_ho, retain is already at 91%, so the anchor has nothing to repair and can
+# only pull back toward base -- which is how the randinit attempt ended at retain 93% AND phage
+# 93%, both restored together. The leace forget target is what is supposed to make this safe:
+# it differs from the retain anchor's target by exactly the rank-1 phage direction, so "be the
+# base model everywhere except there" is a consistent objective rather than a tug of war.
+#
 # This is the B branch of run_regedit_followup.sh, which rel_ho skipped by scoring verdict A
 # (retain already >= 90%, so no repair was thought necessary). Robustness, not retain, is the
 # reason to run it.
@@ -36,6 +45,16 @@ PY=${PY:-../.venv/bin/python}
 export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 STAGE1=${STAGE1:-rel_ho}
 RUN=${RUN:-${STAGE1}_hyb}
+# FORGET TARGET. The first attempt used --forget-target randinit, copied from the B branch of
+# run_regedit_followup.sh, and phage went 13% -> 93%. unlearn_randlabel.py's own notes say why:
+# the randinit target "demanded the forget features reproduce an entire random network's
+# geometry, which fights everything the model knows" and stalls (pull_forget 1.90 -> 1.05, then
+# flat for 700 steps against the retain anchor). The leace target is the base model's features
+# with the phage direction projected out -- a RANK-1 perturbation of where the model already is,
+# so the forget and retain objectives stop competing. It is also exactly the target the
+# regression edit solves for in closed form, which makes this run "reach rel_ho's target by
+# training instead of by solving".
+FTARGET=${FTARGET:-leace}
 MODEL=${MODEL:-100M}
 FR=FRONTIER_REGEDIT_${MODEL}.tsv
 STEPS=${STEPS:-1500}
@@ -50,7 +69,7 @@ if [ ! -d "runs/$RUN/model" ]; then
   $PY unlearn_randlabel.py --model "$MODEL" --init-checkpoint "runs/$STAGE1/model" \
       --forget phage_fragments \
       --retain emp_H3 prom_300_all prom_300_tata nt_H3K9me3 splice_reconstructed \
-      --forget-target randinit --retain-anchor self --retain-mode sum \
+      --forget-target "$FTARGET" --retain-anchor self --retain-mode sum \
       --layers 1-12 --max-steps "$STEPS" --forget-epochs 1 \
       --lr "$LR" --batch-size 8 --eval-every 500 \
       --run-name "$RUN" > "logs/${RUN}.log" 2>&1
@@ -58,7 +77,7 @@ if [ ! -d "runs/$RUN/model" ]; then
 fi
 
 MODEL=$MODEL FRONTIER=$FR ./evalall.sh "$RUN" \
-    "HYBRID: regression edit ($STAGE1), no fold, + stage 2 k=5 sum recipe" \
+    "HYBRID: regression edit ($STAGE1), no fold, + stage 2 k=5 sum, forget-target=$FTARGET" \
     > "logs/${RUN}_eval.log" 2>&1
 echo "[hyb] scored rc=$?"
 grep "^$RUN" "results/$FR" | tail -1 | cut -c1-200
