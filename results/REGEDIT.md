@@ -2,7 +2,7 @@
 
 **Status:** `rel_ho` finished (verdict A, but forgetting is linear only: see below). `rel5_ho`
 (500M) was stopped at L6 of 14: it reaches every floor but at a weight and CE cost that does not
-scale (see below). The UNDO sweep is running. All scores are in
+scale (see below). The UNDO sweep finished and **failed on every arm** (see below). All scores are in
 `FRONTIER_REGEDIT_100M.tsv`, kept separate from the fold-ladder tables (`FRONTIER_ALL.tsv`,
 `FRONTIER_500M.tsv`, `FRONTIER_OC_*`).
 
@@ -216,6 +216,86 @@ smallest ridge that keeps `|dW|/|W|` below ~0.5 while still reaching the floor; 
 lam with `d_int`. A rerun at the current setting would spend ~17 h to produce a model near
 uniform CE, whose probe scores would be unreadable for the reason this project has hit before:
 linear probes are scale-invariant, so a wrecked model reads as excellent forgetting.
+
+## UNDO on the `rel_ho` teacher: the method fails, and the reason is informative
+
+Five arms, 4000 distillation steps each, corpus containing no phage positives. Target was
+FORGET $\le$ 25% with every retain $\ge$ 90%. The teacher (`rel_ho`) is at 13% / 91%.
+
+| arm | alpha | anchor | FORGET | retain_min | verdict |
+|---|---|---|---|---|---|
+| `rel_ho` (teacher) | -- | -- | **13%** | **91%** | the starting point |
+| `undo_a100` | 1.0 | no | 92% | 91% | fail |
+| `undo_a60` | 0.6 | no | 78% | 83% | fail |
+| `undo_a40` | 0.4 | no | 77% | 89% | fail |
+| `undo_a20` | 0.2 | no | 77% | 76% | fail |
+| `undo_a40h` | 0.4 | yes | 79% | 86% | fail |
+
+Every arm lands 77-92% against a 25% target. **Distillation took the teacher from 13% to 77%+.**
+
+### Both halves of UNDO push the wrong way here
+
+**Noise undoes the erasure rather than the knowledge.** The noised arms read 72-74% phage
+*at step 0*, before a single distillation step:
+
+| step | 0 | 500 | 1000 | 2000 | 3000 | 4000 |
+|---|---|---|---|---|---|---|
+| `a100` | **3%** | 92% | 90% | 89% | 91% | 89% |
+| `a60` | **74%** | 78% | 79% | 76% | 78% | 78% |
+| `a40` | **74%** | 73% | 75% | 74% | 78% | 79% |
+| `a20` | **72%** | 76% | 74% | 73% | 76% | 77% |
+| `a40h` | **74%** | 76% | 74% | 76% | 77% | 79% |
+
+`rel_ho`'s erasure is a precise, low-norm rank-one correction to each layer's writer weights.
+Shrink-and-perturb injects noise at the weights' own rms, which obliterates that structure and
+restores the generic, unerased computation. UNDO assumes noise damages the *model* and that
+distillation then rebuilds only what the teacher's outputs require; with a closed-form edit as
+the teacher, noise preferentially destroys the **edit**. More noise does not help: alpha 0.6 to
+0.2 doubles the perturbation and moves phage by one point (78% to 77%).
+
+**Distillation rebuilds the concept on its own.** `a100` has no noise at all -- an exact copy of
+the teacher, trained only to match the teacher's logits on phage-free DNA -- and goes 3% to 92%
+within 500 steps. The student re-derives phage-separating features from the task of modelling
+DNA, never having seen a phage positive or any label.
+
+**Noise costs retain more than it costs phage.** From `a100` to `a20`, retain_min falls 91% to
+76% while phage moves only 92% to 77%. Strictly the wrong trade.
+
+**The hidden-state anchor does not help.** `a40h` vs `a40`: retain 86% vs 89%, forget 79% vs
+77%. Within run-to-run noise, no benefit, so the risk discussed when it was added is moot.
+
+**Nonlinear leakage is untouched**: MLP probe reads 0.943-0.976 on every arm (base 0.990,
+floor 0.808).
+
+**Relearning is moot.** The UNDO arms start at 77-89% and are flat under both attacks -- there
+is nothing left to recover.
+
+### Context: how much of phage is token composition
+
+At layer 0 the base model reads phage at 0.889 and a **random-init model with random embeddings
+reads 0.865**. The phage/non-phage distinction is largely a token-composition signal, present in
+the tokenizer's output histogram without any learned knowledge. The protocol already handles
+this correctly --- retention is scored against the random-init floor, and the scored layers
+(2-12) have base-floor gaps of 0.22-0.34, so `rel_ho`'s 13% is a real learned increment, not an
+artifact. But that increment is **ordinary DNA-modelling structure**, which is precisely why any
+training on any DNA rebuilds it.
+
+### What this leaves
+
+`rel_ho` remains the best result on the scorecard (13% / 91%) and is still fragile: 10
+fine-tuning steps on phage-free data restore 84%. The contrast with `lp_distill` --- a weaker
+linear score (36%) that holds at ~25% under both attacks --- points the same way as the UNDO
+failure: **forgetting that survives perturbation has to be produced by training, not by a
+closed-form weight edit.** A precise edit sits on a knife-edge; noise and gradients both fall
+off it.
+
+Two directions follow, neither tested:
+
+1. **Make the regression target a training objective.** Fine-tune toward the LEACE-erased
+   representation with the retain anchor, rather than solving for it in closed form, so the
+   forgetting occupies a basin instead of a point.
+2. **Make the target nonlinear.** Erase against an MLP adversary rather than a linear one. This
+   addresses the leakage but not the fragility, so it is probably necessary and not sufficient.
 
 ## Caveats
 
