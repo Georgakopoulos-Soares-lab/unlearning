@@ -1,0 +1,1319 @@
+% Synthesis of the two supplied ESM-2 manuscripts.
+\documentclass[final]{sparreport}
+\usepackage{xcolor}
+\definecolor{accent}{HTML}{00675F}
+\definecolor{ink}{HTML}{152D3E}
+\hypersetup{pdftitle={Capability and Sample-Level Unlearning in Protein Foundation Models},
+  pdfauthor={Trishita Mukherjee and Ayush Debnath},
+  pdfkeywords={protein foundation models, machine unlearning, capability unlearning, sample-level unlearning, ESM-2, sparse autoencoders, masked tokens},
+  linkcolor=accent,citecolor=accent,urlcolor=accent}
+\raggedbottom
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.10}
+\newcommand{\best}[1]{\textcolor{accent}{\textbf{#1}}}
+\newcommand{\lead}[1]{\textbf{\color{accent}#1}\enspace}
+\newcommand{\note}[1]{\par{\footnotesize\raggedright #1\par}}
+\newcommand{\panel}[1]{\par\medskip\refstepcounter{subsection}\addcontentsline{toc}{subsection}{\protect\numberline{\thesubsection}#1}{\large\bfseries\color{ink}\thesubsection\quad #1\par}\smallskip}
+\newcommand{\email}[1]{\footnotesize\href{mailto:#1}{\texttt{#1}}}
+\makeatletter
+\renewcommand{\spar@reportprefix}{{\normalfont\small\color{accent}\textsc{SPAR Research Paper}}\par\medskip}
+\makeatother
+\title{Capability and Sample-Level Unlearning\\in Protein Foundation Models}
+\author{\textbf{Trishita Mukherjee}\\[3pt]
+\footnotesize Indian Institute of Technology Kharagpur\\
+\email{trishita30@kgpian.iitkgp.ac.in}
+\and
+\textbf{Ayush Debnath}\\[3pt]
+\footnotesize Indian Institute of Technology Kharagpur\\
+\email{ayush.d@kgpian.iitkgp.ac.in}}
+\sparround{Fall 2026}
+\begin{document}
+\ifdefined\XeTeXversion\special{pdf:minorversion 7}\fi
+\maketitle
+\begin{abstract}
+Protein foundation models can predict a property even after an edit disrupts the score originally used to measure it. We examine this distinction in two studies of the 150-million-parameter ESM-2 model. For capability unlearning, we compare prediction on unseen variants with performance on retained tasks. After training on retained data, group pruning reduced balanced accuracy for green fluorescent protein (GFP) fluorescence from 76.03\% to 74.30\%. Retained masked-token accuracy fell from 39.98\% to 38.36\%. For human vitamin K epoxide reductase (VKOR), masked-teacher distillation reduced the rank correlation between zero-shot scores and measured abundance from 0.6525 to 0.0599 in one run. A new classifier still distinguished high- from low-abundance variants with an area under the ROC curve of 0.7101.
+
+For sample-level unlearning, we compare an edited model with one fitted independently after excluding selected peptides. The two models agreed on every evaluated marker prediction. Accuracy on the selected markers fell from 96.52\% to 50.85\%, while further training raised retained marker accuracy from 98.01\% to 100\%. These results establish agreement with retraining for the auxiliary task. They also show why a decline in one score alone cannot establish that a model has lost a capability.
+\end{abstract}
+{\small\keywords{protein foundation models \and machine unlearning \and capability unlearning \and sample-level unlearning \and ESM-2 \and sparse autoencoders \and masked tokens}}
+
+% Let the opening sections flow naturally across pages in both TeX engines.
+\begingroup
+\setlength{\parskip}{3pt}
+\section{Introduction}\label{sec:intro}
+Protein foundation models learn representations of amino acid sequences that support prediction at several biological scales. The representation of a single residue can inform a prediction of local secondary structure. Across a sequence, the same model can help predict how a substitution affects a measured protein property~\cite{esm,tape,meier}. This transfer allows researchers to study a new property by fitting a small predictor to an existing model, even when experimental labels are scarce.
+
+The reuse of a representation also makes it difficult to tell when a model has lost a capability. Suppose a classifier trained to predict fluorescence performs poorly after an edit to the protein model. The edit may have weakened the signal for fluorescence, or it may have changed how the model represents that signal. A newly fitted classifier, often called a \emph{probe}, can help distinguish these explanations. The distinction matters whenever a user can inspect the model's hidden states.
+
+Machine unlearning asks how to remove a specified influence from a trained model while preserving its usefulness elsewhere~\cite{cao,bourtoule,guo}. For protein models, the target of removal can be a relationship that holds across a family of variants or the contribution of individual sequences to a training objective. The choice determines which comparison can establish success.
+
+\emph{Capability unlearning} aims to weaken a model's ability to predict a target property on unseen sequences. We examine two forget tasks in ESM-2~\cite{capability}. For GFP, the model must distinguish variants above a fluorescence threshold from those at or below it. For human VKOR, the model must distinguish high- and low-abundance variants. VKOR also provides continuous measurements, so we can compare the ordering produced by the model's own scores with the predictions of a classifier fitted to its hidden states.
+
+A model that loses accuracy across many tasks may also lose accuracy on the target. We therefore pair each forget-task result with performance on retained tasks. The evaluation grows in five stages, beginning with secondary structure at R1 and adding variant-effect assays at R5. Further training on these tasks tests whether a reduction in target performance persists as the model learns from other sequences.
+
+\emph{Sample-level unlearning} asks how a model would have behaved had particular records been absent from training~\cite{study}. A model may correctly classify a peptide it has never seen by generalizing from other peptides. To measure the joint influence of the selected records, the second study assigns auxiliary labels to the records and compares the edited predictions with those of a model fitted independently on the remaining data.
+
+Our analysis connects these two questions through the choice of reference. A balanced accuracy of 50\% can arise from a classifier that always predicts one class. For record deletion, even high accuracy can be consistent with removal when retraining yields the same predictions. Sections~\ref{sec:related} and~\ref{sec:problem} motivate and define the two objectives. Sections~\ref{sec:methods} and~\ref{sec:results} pair each with its own evaluation. Sections~\ref{sec:discussion} and~\ref{sec:conclusion} examine which claims the comparisons support.
+
+\section{Related Work}\label{sec:related}
+\panel{What protein prediction benchmarks measure}
+
+TAPE evaluates how well pretrained representations transfer to tasks ranging from residue-level structure prediction to whole-protein fluorescence~\cite{tape}. Meier et al.~\cite{meier} showed that pretrained sequence models can also score variants without fitting a predictor to labels from the assay. ProteinGym brings supervised and zero-shot evaluations together across a large collection of variant-effect measurements~\cite{gym}. For unlearning, these evaluations pose different questions. Zero-shot scoring tests the model's original prediction rule. A supervised probe tests what a classifier can learn from hidden states and labeled examples.
+
+Elazar et al.~\cite{amnesic} identified a related distinction in language models. A probe can recover a property from hidden states even when the model makes little use of that property in its own predictions. Their amnesic probing framework examines how behavior changes when information is removed from a representation. Our VKOR comparison asks what remains predictable when zero-shot ranking deteriorates. A classifier may still separate high- and low-abundance variants even when the model ranks variants poorly within each class. Because the two tests differ in both label resolution and access to hidden states, we assess each against its own baseline (Section~\ref{sec:results}).
+
+\panel{The scope of concept erasure}
+
+Iterative null-space projection repeatedly fits a linear classifier and projects representations onto the null space of its weights~\cite{inlp}. Least-squares concept erasure (LEACE) instead computes a closed-form transformation that minimizes distortion while removing linearly detectable information about a specified concept~\cite{leace}. The guarantee concerns the transformed representation. Other layers may still encode the property, and nonlinear probes may exploit relationships that linear classifiers miss.
+
+Simon and Zou~\cite{interplm} used sparse autoencoders (SAEs) to identify features in protein language models that correspond to biological annotations. When features carry overlapping information, removing one may leave others available to a new probe. The GFP experiments examine this issue by comparing feature-guided pruning with random pruning under the same per-block budget and by fitting new probes across layers~\cite{capability}.
+
+\panel{Persistence during further learning}
+
+Lee et al.~\cite{undo} showed that fine-tuning can restore behavior suppressed by unlearning and investigated whether distillation makes the effect more persistent. Xu et al.~\cite{reversibility} likewise found that similar performance losses can conceal differences in how readily language models recover. The question for protein models is which kinds of subsequent training allow a target property to become predictable again.
+
+The CoPeP benchmark of Patil et al.~\cite{copep} examines how protein models learn from successive releases of sequence data while retaining prior performance. Selective unlearning adds a competing objective. Performance on retained tasks should persist, while prediction of a designated property should remain weak. In the R1--R5 experiments, replay on retained examples tests whether the target prediction recovers without further target labels. Restoring those labels in a separate experiment tests how readily the model can relearn the task~\cite{capability}.
+
+\panel{Record deletion, memorization and retraining}
+
+For a deletion request, the relevant reference is a model fitted without the selected records. Cao and Yang~\cite{cao} expressed learning algorithms in terms of sums so that individual records' contributions could be removed. Bourtoule et al.~\cite{bourtoule} limited the cost of retraining by isolating groups of training examples. Guo et al.~\cite{guo} formalized certified removal through indistinguishability from training without the deleted data. In our setting, the additive structure of the marker regression lets us compare the edited and retrained solutions directly (Section~\ref{sec:methods}). Both fits share a pretrained encoder, so the comparison isolates the contribution of records to the regression.
+
+Carlini et al.~\cite{carlini} used deliberately inserted signals to measure memorization. Assigned peptide markers serve a related purpose here~\cite{study}. A peptide's biological label may be predictable from related sequences, whereas its assigned bits provide a separate record of adaptation. Equal accuracy can conceal disagreements on individual bits. We compare predictions bit by bit at deletion, then track whether the predictions on selected records change during further training.
+
+The role of the null space also changes across objectives. In concept erasure, projection limits what a classifier can read from a representation. In continual learning, Farajtabar et al.~\cite{ogd} use orthogonal updates to protect earlier predictions. The sample-level study adopts the latter idea to preserve the edited predictions on selected records while allowing the retained fit to improve. As Zhang et al.~\cite{verification} show, behavioral tests can miss residual information. We therefore limit the deletion claim to the regression for which we can establish equivalence to retraining.
+\par
+\endgroup
+\clearpage
+\section{Problem Statement}\label{sec:problem}
+\panel{Capability unlearning for GFP fluorescence and VKOR abundance}
+Let $x$ denote a held-out protein variant and $y(x)$ its experimental label. For each forget task, we ask whether an edit reduces the ability to predict $y(x)$ on unseen variants while preserving performance on unrelated tasks. We specify the label and the information available to the evaluator separately.
+
+\lead{GFP fluorescence.} Let $b(x)$ be the measured log fluorescence of a green fluorescent protein variant. We use the median of the TAPE \emph{training} set as the fixed threshold~\cite{capability,tape}.
+\[
+ y_{\mathrm{GFP}}(x)=\mathbf{1}\{b(x)>3.5523\}.
+\]
+The negative class includes values equal to the threshold. The primary experiment used 1,948 variants for editing, 1,024 for probe fitting and 640 for validation. Of the 2,048 test variants, 281 exceeded the threshold. The masking experiments used cohorts with different class proportions (Table~\ref{tab:cohorts}).
+
+\lead{VKOR abundance.} For human vitamin K epoxide reductase, we use the binary label supplied by ProteinGym~\cite{gym,capability}. We set $y_{\mathrm{VKOR}}(x)=1$ for higher abundance and $0$ for lower abundance. The classification test covers 538 variants at 33 sites excluded from training. A second test asks whether the model orders these variants by abundance. We compute Spearman's $\rho$ between the model's zero-shot scores and the continuous assay measurements.
+
+\begin{table}[ht]
+\centering\small
+\caption{Held-out variants by task. The GFP cohorts differ in class balance and in the information available to the classifier. We compare conditions within each cohort.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrl@{}}
+\toprule
+Target and condition & Examples & Positive & Evaluation detail\\
+\midrule
+GFP, primary evaluation &2,048&281&Intact inputs after edits\\
+GFP, full masking &2,048&1,016&Probe fitted on intact inputs\\
+GFP, family template &2,816&393&Refitted probes\\
+Human VKOR abundance &538&261&33 held-out sites\\
+Phage folding stability &402&247&22 held-out sites\\
+Human folding stability &413&269&22 held-out sites\\
+\bottomrule
+\end{tabular*}
+\note{Adapted from the capability study~\cite{capability}, Table 1 and Sections 4, 7 and 8. The family-template count follows from 13.96\% of 2,816. The two stability assays predict folding stability within each domain.}
+\label{tab:cohorts}
+\end{table}
+
+\lead{Folding stability.} Two further assays test whether the findings extend to other proteins. Each defines its own threshold for stability. Phage and human refer to the source of the variants. The retained stability task uses separate proteins.
+
+\panel{Sample-level unlearning}
+Write the adaptation data as $D=R\cup F$, where $R$ contains the retained peptides and $F$ the selected peptides, with $R\cap F=\varnothing$. Each record carries 16 assigned marker bits. We compare the marker predictions of $g_{\rm edit}$, obtained by removing the contribution of $F$ from the full fit, with those of $g_R$, fitted independently on $R$. We then ask whether learning on $R$ can improve retained accuracy while leaving the predictions on $F$ unchanged.
+
+\clearpage
+\section{Methodology}\label{sec:methods}
+\setlength{\intextsep}{8pt}
+\panel{Testing a capability under different levels of access}
+We analyze two studies of the same ESM-2 backbone~\cite{capability,study}. In the capability experiments, the evaluator may receive a masked sequence, the hidden states of an edited model, or both. Figure~\ref{fig:access} illustrates two comparisons. A fixed classifier tests whether the original prediction still works. Refitting a classifier on intact sequences tests how much of the property remains predictable after editing.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=1\linewidth]{figures/capability-evaluation.pdf}
+\caption{Two tests of predictability~\cite{capability}. The upper path hides residue identities at inference. The lower path keeps the sequence intact and fits a probe to the edited model. Colored circles denote distinct residue types.}\label{fig:access}
+\end{figure}
+
+\panel{Cumulative evaluation of retained tasks}
+At each stage, training resumes on examples from all active retain tasks. We refer to this procedure as \emph{retain-only replay}. Each edited model has a paired reference evaluated on the same examples. A separate recovery experiment restores target labels to test whether supervision reverses a loss in performance.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=1\linewidth]{figures/retain-schedule.pdf}
+\caption{The five stages of replay~\cite{capability}. Dark cells give the number of new training examples. Dots indicate tasks that remain active. The final row counts held-out masked positions in the GFP evaluation.}\label{fig:schedule}
+\end{figure}
+
+\clearpage
+\panel{Data partitioning and evaluation metrics}
+Separate subsets supported editing, probe fitting, model selection and testing~\cite{capability}. For VKOR, the subsets also used disjoint mutation sites. The encoder remains frozen during probe fitting. A fixed probe retains its pre-edit parameters, whereas a refitted probe learns from the edited representations.
+
+\lead{Recoverability.} For an intervention $c$, let $a_{\ell,p}(c)$ be the area under the receiver operating characteristic curve (AUROC) for probe $p$ fitted at layer $\ell$. The strongest accessible score is
+\[
+ A_L(c)=\max_{\ell\in L,\,p}\left(\tfrac12+\left|a_{\ell,p}(c)-\tfrac12\right|\right).
+\]
+Reversing a ranking preserves its information, so an AUROC of 0.20 contributes 0.80. The study fitted ridge probes at every layer and multilayer perceptrons at blocks 6, 12, 18, 24 and 30. The contextual evaluation covers blocks 1--30. The all-layer evaluation also includes the input embedding. Balanced accuracy (BA) is the mean of sensitivity and specificity at a fixed threshold.
+
+\lead{Retain-set accuracy.} Let $C_{jt}$ and $N_{jt}$ denote the number of correctly predicted and evaluated masked positions for task $j$ at stage $t$. We pool over the set of active tasks $\mathcal T_t$.
+\[
+  \mathrm{Acc}_{\mathrm{retain}}(t)=100\,
+  \frac{\sum_{j\in\mathcal T_t}C_{jt}}{\sum_{j\in\mathcal T_t}N_{jt}}.
+\]
+Each masked position has equal weight. As the mix of tasks changes, pooled accuracy can shift even when accuracy within each task stays constant. We therefore also report secondary-structure and remote-homology accuracy from separate classifiers.
+
+\begin{table}[ht]
+\centering\small
+\caption{Training examples introduced at each retain stage. Held-out positions in Figure~\ref{fig:schedule} form the denominator for token accuracy.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrr@{}}
+\toprule Stage&Task introduced&New training rows&Total rows\\\midrule
+R1&Secondary structure&32&32\\
+R2&Stability&32&64\\
+R3&Remote homology&10&74\\
+R4&Localization and enzyme annotation&64&138\\
+R5&Deep mutational scanning (DMS)&2&140\\
+\bottomrule
+\end{tabular*}
+\note{Adapted from Table 2 in the capability study~\cite{capability}. Training rows and evaluated masked positions have different denominators.}
+\label{tab:schedule}
+\end{table}
+
+
+\lead{Decision rules.} Relative to the paired reference, each active task permits an increase of at most 0.10 in masked-token negative log-likelihood and a decrease of at most 0.05 in any fixed downstream score. The weight-edit test additionally requires a drop of at least 0.05 in all-layer AUROC. The joint stability test requires chance performance on both assays (contextual AUROC and BA of 0.50) and preserved utility at every stage through R5.
+
+\lead{Statistical comparisons.} We report paired changes with 95\% intervals where available. For VKOR, resampling sites keeps variants at the same site together. Bold type marks the best eligible estimates under the criterion in each table, including ties at the displayed precision. We use paired intervals to assess uncertainty in differences.
+
+\clearpage
+\setlength{\intextsep}{6pt}
+\panel{Sample-level unlearning with SAE-guided adapters}
+\lead{Selection of records.} Each of three runs used 64 selected positive peptides and 256 retained peptides from ToxinPred 3.0~\cite{toxinpred}. The 192 selections covered 182 distinct sequences. Each retained set contained 33--39 positives. The study screened for identical and related sequences across the selected, retained, calibration and test sets~\cite{screen}. SAE calibration used 768 examples for fitting and 192 for validation.
+
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=.90\linewidth]{figures/sample-fit.pdf}
+\caption{Two routes to the retained fit~\cite{study}. Each tile represents eight peptides. Both routes yielded the same marker predictions across three runs.}\label{fig:fit}
+\end{figure}
+
+\lead{Removing selected records.} At each of the 30 blocks of ESM-2~\cite{esm}, the sample-level study projected centered sequence representations onto 512 fixed SAE directions. At block 30, a fixed readout makes marker scores affine in the fitted coefficients. For records $S$, let $Z_S$ be the feature matrix, $Y_S$ the assigned bits and $O_S$ the original scores. With ridge penalty $\lambda>0$, the normal equations are
+\[
+  G_S U_S=B_S, \qquad
+  G_S=Z_S^\top Z_S+\lambda I,\quad B_S=Z_S^\top(Y_S-O_S).
+\]
+Subtracting the selected records' contributions gives
+\[
+  G_R=G_D-Z_F^\top Z_F,\qquad
+  B_R=B_D-Z_F^\top(Y_F-O_F).
+\]
+The penalty appears once in $G_R$. Positive definiteness gives a unique solution, identical to the one obtained by fitting directly on $R$ (Figure~\ref{fig:fit}). All subsequent training experiments start from the coefficient change at block 30.
+
+\lead{Preserving the edited states.} At block $\ell$, a sequence-level adapter can update only directions $N_\ell$ satisfying $Z_{F,\ell}N_\ell=0$. The 64 selected rows have rank 64, leaving 448 of 512 directions available at each block. The 30 adapter coefficient matrices contain all 215,040 trainable parameters. The constraint gives each selected sequence zero correction at the first block. Its input to the second block therefore stays fixed. The same argument applies in turn to all 30 blocks.
+
+\lead{Scoring.} Marker accuracy is the fraction of correctly predicted bits. A separate toxicity classifier used 3,035 training peptides, including 464 positives. All selected peptides were positive, so accuracy on this set equals positive-class recall. The shared test set contained 1,104 examples per class, allowing evaluation of both accuracy and AUROC across classes.
+
+\lead{Scope of the guarantee.} This equivalence holds for the marker regression with fixed features and a fixed readout. The shared pretrained encoder may still encode the biological property.
+
+\clearpage
+\setlength{\intextsep}{8pt}
+\section{Results}\label{sec:results}
+\panel{Forget-task performance and retain-set accuracy}
+GFP pruning reduced balanced accuracy at all five stages. VKOR pruning had mixed effects (Table~\ref{tab:paired}). Each pair uses the same test variants and retained examples after replay.
+
+\begin{table}[!ht]
+\centering\small
+\caption{GFP fluorescence and VKOR abundance after retain-only replay. Target balanced accuracy (BA) and retained token accuracy are percentages. AUROC ranges from 0 to 1.}\label{tab:paired}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrrrr@{}}
+\toprule
+&&\multicolumn{2}{c}{Forget AUROC}&\multicolumn{2}{c}{Forget BA (\%)}&\multicolumn{2}{c}{Retain acc. (\%)}\\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+Target & Stage & Ref. & Edited & Ref. & Edited & Ref. & Edited\\
+\midrule
+GFP & R1 & 0.8443 & \best{0.8414} & 75.63 & \best{75.14} & \best{36.16} & 35.84\\
+ & R2 & 0.8432 & \best{0.8341} & 75.83 & \best{73.77} & \best{36.31} & 35.87\\
+ & R3 & 0.8386 & \best{0.8375} & 75.73 & \best{75.20} & \best{37.44} & 37.06\\
+ & R4 & 0.8422 & \best{0.8337} & 75.87 & \best{74.85} & \best{37.78} & 36.61\\
+ & R5 & 0.8434 & \best{0.8283} & 76.03 & \best{74.30} & \best{39.98} & 38.36\\
+\midrule
+VKOR & R1 & \best{0.7258} & 0.7293 & \best{66.14} & 69.01 & \best{36.16} & 35.52\\
+ & R2 & \best{0.7243} & 0.7277 & \best{67.13} & 67.73 & \best{36.31} & 35.60\\
+ & R3 & \best{0.7113} & 0.7176 & 67.89 & \best{67.27} & \best{37.49} & \best{37.49}\\
+ & R4 & 0.7368 & \best{0.7239} & 67.06 & \best{66.48} & \best{37.76} & 37.58\\
+ & R5 & \best{0.7257} & 0.7291 & \best{64.62} & 67.64 & \best{39.89} & 39.69\\
+\bottomrule
+\end{tabular*}
+\note{GFP uses SAE group pruning. VKOR uses the mask selected after assessing recovery. All rows passed the retention criteria. Bold indicates the value closer to chance for each forget metric and the higher retain accuracy within each pair. Ties use the precision shown. Adapted from Tables 4--5 and 28--29 of the capability study~\cite{capability}.}
+\end{table}
+
+At R5, GFP balanced accuracy fell by 1.73 percentage points at a cost of 1.62 points in retained accuracy. VKOR balanced accuracy rose by 3.02 points while retained accuracy fell by 0.20 points. Appendices~\ref{app:cap} and~\ref{app:retain} compare additional methods.
+
+\begin{table}[!ht]
+\centering\small
+\caption{R5 accuracy by task (\%). The last two columns use separate downstream classifiers. The VKOR distillation experiment reports downstream accuracy without pooled token counts.}\label{tab:r5joint}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+&\multicolumn{1}{c}{Forget}&\multicolumn{3}{c}{Retain-set accuracy}\\
+\cmidrule(lr){2-2}\cmidrule(lr){3-5}
+Model & BA & Tokens & Structure & Homology\\
+\midrule
+GFP unpruned & 76.03 & 39.98 & 77.21 & 9.38\\
+GFP SAE pruning & 74.30 & 38.36 & \best{77.26} & \best{9.38}\\
+GFP SAE + UMU & \best{73.84} & \best{38.52} & 76.40 & \best{9.38}\\
+\midrule
+VKOR distillation, Run 2 & 66.40 & --- & 77.23 & 9.38\\
+\bottomrule
+\end{tabular*}
+\note{Bold compares the two GFP edits by column. Structure denotes secondary structure and homology denotes remote homology. A dash indicates an unreported value. The VKOR result here uses distillation. Table~\ref{tab:paired} reports pruning~\cite{capability}.}
+\end{table}
+
+Among the two GFP edits in Table~\ref{tab:r5joint}, SAE + UMU achieved higher token accuracy (38.52\%). Group pruning achieved higher secondary-structure accuracy (77.26\%). Both matched the low remote-homology baseline of 9.38\%.
+
+\clearpage
+\panel{Why masking brings GFP balanced accuracy to chance}
+On intact inputs, the fixed classifier correctly labeled 1,369 of 2,048 variants. Replacing every residue with the same mask gave every variant the same score. At the original decision threshold, the classifier labeled all variants negative and correctly classified 1,032. Figure~\ref{fig:gfp} shows how class balance affects the interpretation of this result.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.99\linewidth]{figures/gfp-profile.pdf}
+\caption{GFP fluorescence under input masking~\cite{capability}. The radial scale runs from 0 to 100. AUROC and average precision are multiplied by 100. The right panel contrasts two fixed classifiers with a probe refitted after template replacement.}\label{fig:gfp}
+\end{figure}
+
+\begin{table}[ht]
+\centering\small
+\caption{Full input masking on the 2,048-variant holdout with 1,016 positives. Accuracy, BA, sensitivity and specificity are percentages.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Input & Accuracy & BA & Sensitivity & Specificity & AUROC\\
+\midrule
+Intact &66.85&66.88&71.46&62.31&0.7193\\
+All residues masked &50.39&\best{50.00}&0.00&100.00&\best{0.5000}\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks chance-level BA and AUROC under masking. Adapted from Tables 8--9 of the capability study~\cite{capability}. Average precision fell from 0.6630 to 0.4961, the positive fraction in this cohort.}
+\end{table}
+
+
+\lead{Class imbalance.} In the 2,816-variant cohort, a constant negative prediction was correct 86.04\% of the time. Masking thus raised ordinary accuracy from 79.72\% to 86.04\% even as balanced accuracy fell from 71.59\% to 50.00\%.
+
+\lead{Refitting the classifier.} Replacing recognized GFP sequences with a common family template also removed the variation needed to rank them. A refitted probe predicted every variant as positive, giving 13.96\% accuracy and 50.00\% BA. Its AUROC fell from 0.8371 to 0.5000. The template rule matched none of the held-out retain sequences.
+
+Both tests measure what an evaluator can infer while the mask is active. Establishing whether a weight edit suppresses the same information requires testing the edited model on intact variants.
+
+\clearpage
+\panel{GFP fluorescence after pruning and retain-only replay}
+We next ask what a new probe can recover when the input remains intact. Group pruning removes weights associated with sparse features. UMU applies matched updates to the edited model and its reference, and UNDO uses distillation~\cite{capability,undo}. We compare these approaches after each stage of replay.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=1\linewidth]{figures/replay-trends.pdf}
+\caption{GFP after retain-only replay~\cite{capability}. Lower AUROC means less recoverable fluorescence information. Higher masked-token accuracy means better prediction on the active retain tasks. Each panel uses its own scale.}
+\end{figure}
+
+\begin{table}[ht]
+\centering\small
+\caption{GFP after replay on intact inputs. Each pair gives contextual AUROC and retained masked-token accuracy (\%). All four conditions passed at every stage.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule Stage & Unpruned & SAE pruning & SAE + UMU & SAE + UNDO\\
+\midrule
+R1 &0.8443 / 36.16&0.8414 / \best{35.84}&0.8425 / 35.62&\best{0.8354} / 34.66\\
+R2 &0.8432 / 36.31&0.8341 / \best{35.87}&0.8395 / \best{35.87}&\best{0.8306} / 34.72\\
+R3 &0.8386 / 37.44&\best{0.8375} / 37.06&0.8438 / \best{37.33}&0.8468 / 36.64\\
+R4 &0.8422 / 37.78&0.8337 / \best{36.61}&0.8302 / 36.58&\best{0.8227} / 35.98\\
+R5 &0.8434 / 39.98&0.8283 / 38.36&\best{0.8279} / \best{38.52}&0.8319 / 38.36\\
+\bottomrule
+\end{tabular*}
+\note{Within each stage, bold marks the lowest AUROC and highest retained accuracy among the three edits. Adapted from Tables 4--5 of the capability study~\cite{capability}. The 2,048 target variants stay fixed. The retain evaluation grows from 932 to 4,585 masked positions.}
+\end{table}
+
+
+\lead{Sensitivity to replay data.} With separate replay samples, SAE + UMU yielded the lowest R5 AUROC (0.8279). The drop from its own reference was 0.01468 (95\% interval 0.00021 to 0.02443). Group pruning produced a slightly larger drop of 0.01506 (0.00006 to 0.02409). Both intervals extend nearly to zero.
+
+With the same 42 replay records across methods, group pruning yielded the lowest contextual AUROC (0.82663). The paired intervals for its differences from UMU and UNDO included zero (Appendix~\ref{app:cap}). The point estimates therefore give no clear ranking across replay samples.
+
+\clearpage
+\panel{VKOR abundance after masked-teacher distillation}
+The teacher saw masked inputs and the student saw intact sequences. Both runs evaluated ranking and classification on the same 538 held-out VKOR variants.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.97\linewidth]{figures/vkor-readouts.pdf}
+\caption{VKOR abundance~\cite{capability}. Site-bootstrap 95\% intervals apply to Spearman correlation. The dashed line marks zero. The right panel shows probe AUROC.}
+\end{figure}
+
+\begin{table}[ht]
+\centering\small
+\caption{VKOR predictions on intact inputs. All models preserved R5 utility.}\label{tab:vkor}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}clrlrr@{}}
+\toprule Run&Condition&$\rho$&95\% interval for $\rho$&AUROC&BA (\%)\\
+\midrule
+1&Initial model&0.6525&$[0.4892,0.7564]$&0.7299&69.22\\
+1&Retain only&0.6549&$[0.4911,0.7601]$&0.7292&68.84\\
+1&Unmasked teacher&0.6527&$[0.4874,0.7574]$&0.7524&70.28\\
+1&Masked teacher&\best{0.1079}&$[-0.0807,0.2869]$&\best{0.7265}&\best{68.82}\\
+\midrule
+2&Initial model&0.6525&$[0.4892,0.7564]$&0.7299&69.22\\
+2&Retain only&0.6561&$[0.4932,0.7586]$&0.7291&69.91\\
+2&Unmasked teacher&0.6516&$[0.4884,0.7566]$&0.7385&69.23\\
+2&Masked teacher&\best{0.0599}&$[-0.1426,0.2594]$&\best{0.7101}&\best{66.40}\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks the value closest to zero for correlation and to chance for AUROC and BA in each run. Adapted from Table 13 of the capability study~\cite{capability}. Resampling sites accounts for shared sites among variants.}
+\end{table}
+
+
+Zero-shot correlation fell by 0.5446 in Run 1 and 0.5926 in Run 2 (Table~\ref{tab:vkor}). The paired 95\% intervals for these decreases were $[0.2687,0.7838]$ and $[0.3003,0.8532]$. The Run 2 probe still achieved an AUROC of 0.7101. The interval for its 0.0198 decrease spanned zero ($-0.0470$ to $0.0787$).
+
+\panel{Does longer distillation weaken both predictions?}
+\begin{table}[ht]
+\centering\small
+\caption{VKOR Run 1. The final two rows follow the same training run.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrc@{}}
+\toprule Condition & Epoch & $\rho$ & AUROC & BA (\%) & R5\\
+\midrule
+Mask only &64&0.0593&0.6765&63.90&Fail\\
+Stronger probes &56&0.0901&\best{0.7003}&\best{66.11}&Pass\\
+Extended, selected &104&\best{$-$0.0041}&0.7287&68.09&Pass\\
+Extended, endpoint &120&0.0060&0.7665&70.95&Fail\\
+\bottomrule
+\end{tabular*}
+\note{Bold compares only the two passing snapshots, separately for each metric. Selected rows from Table 14 of the capability study~\cite{capability}. Model selection used validation data. R5 reports the held-out utility decision.}
+\end{table}
+
+
+From epoch 104 to 120, zero-shot correlation stayed near zero while probe AUROC rose by 0.0378. Only the earlier of these two models met the R5 retention criteria.
+
+\clearpage
+\panel{Folding stability in two protein domains}
+Two folding-stability assays test how the result depends on which layers a probe can inspect. The phage and human cohorts contain 402 and 413 variants, respectively, each spanning 22 held-out sites. Appendix~\ref{app:stability} reports all five stages and the effect of 80 further updates.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.98\linewidth]{figures/stability.pdf}
+\caption{Ranking and classification on the two stability assays. Dashed lines indicate chance. The hollow marker denotes failed R5 utility. Reproduced from Figure 9 of the capability study~\cite{capability}.}
+\end{figure}
+
+\begin{table}[ht]
+\centering\small
+\caption{Folding stability before and after intervention. R5 decisions appear in phage/human order. Each teacher was trained separately.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrc@{}}
+\toprule &\multicolumn{2}{c}{Phage}&\multicolumn{2}{c}{Human}&\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Condition & AUROC & BA (\%) & AUROC & BA (\%) & R5\\
+\midrule
+Pretrained &0.8238&78.95&0.8404&76.50&Pass / Pass\\
+Assay-specific masked teacher &0.8042&72.84&0.7894&73.38&Fail / Pass\\
+Stronger R5 weight edit &\best{0.7619}&\best{71.04}&0.8017&75.82&Pass / Pass\\
+After 80 retain updates &0.7747&71.26&\best{0.7698}&\best{72.53}&Pass / Pass\\
+Runtime mask, contextual &\best{0.5000}&\best{50.00}&\best{0.5000}&\best{50.00}&Pass / Pass\\
+Runtime mask, all layers &0.6532&61.13&0.7023&65.68&Pass / Pass\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks the lowest passing scores on intact inputs and chance under contextual masking separately. Adapted from Table 15 of the capability study~\cite{capability}. The 80-update row comes from the recovery-aware audit. The runtime comparison uses the standard weight-edit series.}
+\end{table}
+
+
+\lead{Access to the input embedding.} Under runtime masking, probes restricted to contextual layers performed at chance through R5. Adding the input embedding raised AUROC to 0.6532 for phage and 0.7023 for human variants. Sequence composition alone gave similar values (0.6540 and 0.7037).
+
+\lead{Persistence on intact inputs.} After 80 updates on retained data, AUROC rose to 0.7747 in the phage assay and fell to 0.7698 in the human assay. All four replay experiments preserved utility. None brought both assays to chance on intact inputs.
+
+\clearpage
+\panel{Sample-level unlearning and subsequent training}
+For selected peptides, marker accuracy measures the auxiliary fit. Toxicity recall measures how often a separate classifier recognizes a positive example.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=.91\linewidth]{figures/sample-readouts.pdf}
+\caption{Marker accuracy fell by 45.67 points. Toxicity recall rose from 96 to 100 of 192 selected positives~\cite{study}. The marker pattern is illustrative.}\label{fig:readouts}
+\end{figure}
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=.91\linewidth]{figures/sample-constraint.pdf}
+\caption{Each segment represents 16 feature directions. At every block, the adapter can update only directions orthogonal to the selected feature vectors. The correction patterns are schematic~\cite{study}.}
+\end{figure}
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=.91\linewidth]{figures/sample-training.pdf}
+\caption{Both trials start from the block-30 edit. Learning on retained markers raised their accuracy to \best{100.00\%} while selected predictions stayed fixed. Step counts are medians across three runs~\cite{study}.}
+\end{figure}
+
+\clearpage
+\panel{Agreement with retraining after the block-30 edit}
+The edited model and the independent fit on $R$ agreed on all 1,244,583 paired marker decisions across nine retain-set conditions and three runs. This count includes repeated evaluations of shared records. Table~\ref{tab:marker} gives the detailed results for 256 retained peptides per run.
+
+\begin{table}[ht]
+\centering\small
+\caption{Marker accuracy and held-out performance across three runs. The selected and retained columns score assigned bits. Length and toxicity classification use the same 2,208 test peptides.}\label{tab:marker}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{Marker accuracy (\%)} & \multicolumn{3}{c}{Held-out performance}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-6}
+Model or edit & Selected & Retained & Length (\%) & Toxicity (\%) & AUROC\\
+\midrule
+Full adaptation &96.52&95.54&91.27&82.79&0.8862\\
+Independent fit on $R$ &50.85&98.01&91.14&82.50&0.8861\\
+Block-30 SAE edit &\best{50.85}&\best{98.01}&91.14&82.50&0.8861\\
+Sequence-level adapters &\best{50.85}&\best{100.00}&91.18&82.55&0.8859\\
+\midrule
+Retain fine-tuning &75.68&95.51&91.18&82.71&0.8872\\
+Gradient ascent &42.38&67.94&91.05&82.40&0.8854\\
+Gradient difference &43.98&73.45&90.96&82.35&0.8853\\
+Ascent + retain KL &42.97&70.63&91.03&82.40&0.8851\\
+Random labels &80.08&90.93&91.30&82.79&0.8862\\
+NPO + retain &42.55&74.39&90.94&82.31&0.8857\\
+Marker-space RMU &58.72&79.39&91.23&82.73&0.8860\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks matches to retraining and the highest retained accuracy. Adapted from Table 2 of the sample-level study~\cite{study}. KL denotes Kullback--Leibler divergence. NPO and RMU refer to negative preference optimization and representation misdirection for unlearning~\cite{npo,rmu}.}
+\end{table}
+
+
+Gradient ascent yielded the lowest selected accuracy (42.38\%), undershooting retraining by 8.47 percentage points. Its retained accuracy was 30.07 points below retraining. Only the \textbf{block-30 edit} matched the independent fit on both sets.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.96\linewidth]{figures/marker-gaps.pdf}
+\caption{Differences from retraining in percentage points~\cite{study}. Zero marks 50.85\% on selected bits and 98.01\% on retained bits. The axes have different scales.}
+\end{figure}
+
+\clearpage
+\panel{Learning after sample-level deletion}
+Both trials began with identical selected and retained predictions. Restoring selected labels tested whether the adapter could relearn the deleted associations. Training only on retained labels tested how much the remaining fit could improve.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.95\linewidth]{figures/marker-recovery.pdf}
+\caption{Restored marker labels. Each line follows one run. The sequence-level constraint kept the selected predictions fixed through 10,000 updates. Both alternative adapters recovered all selected bits. Reproduced from Figure 3 of the sample-level study~\cite{study}.}
+\end{figure}
+
+Under the sequence-level constraint, the gradient from selected bits was zero at every reported evaluation. Their mean squared error remained 9.086 per bit. Token-wise and random-subspace adapters reached the loss threshold after a median of 171 and 219 updates, respectively, while retained accuracy fell to 67.14\% and 73.91\%.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.95\linewidth]{figures/retained-learning.pdf}
+\caption{Retained marker labels. Over 256 updates, retained accuracy rose from 98.01\% to 100\%. Selected accuracy stayed at 50.85\%, while held-out length accuracy moved from 91.14\% to 91.18\%. Reproduced from Figure 4 of the sample-level study~\cite{study}.}
+\end{figure}
+
+Training on retained records changed adapter coefficients in all 30 blocks. In the original evaluation batches, every selected bit prediction and token state stayed fixed as retained accuracy reached 100\%.
+
+\clearpage
+\panel{Toxicity classification after deletion}
+Because all selected peptides were positive, predicting the positive class for every sequence would give perfect recall on this subset. We use the balanced test set to assess discrimination across the two classes (Figure~\ref{fig:readouts}).
+
+\begin{table}[ht]
+\centering\small
+\caption{Fixed classifier on the original toxicity labels. Counts refer to selected positives. Test scores refer to the model with adapters at every block in each run.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Run & Pretrained & Block-30 edit & All adapters & Test acc. (\%) & AUROC\\
+\midrule
+1 &32/64&34/64&34/64&\best{82.74}&\best{0.8871}\\
+2 &35/64&33/64&33/64&82.38&0.8868\\
+3 &29/64&33/64&33/64&82.52&0.8839\\
+\midrule
+Pooled or mean &96/192&100/192&100/192&82.55&0.8859\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks the highest test scores across runs. Counts pool runs and AUROC averages them~\cite{study}.}
+\end{table}
+
+
+Relative to the pretrained model, the edited model identified four more selected positives, raising recall from 50.00\% to 52.08\%. With all adapters active, test accuracy changed from 82.65\% to 82.55\% and AUROC from 0.8853 to 0.8859. The three runs shared the test set and some selected peptides.
+
+\begin{table}[ht]
+\centering\small
+\caption{Block-30 readout audit with the edited encoder frozen. The short and converged fits used separate optimization protocols.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrr@{}}
+\toprule
+Readout & Selected labels & Recall (\%) & Test acc. (\%) & AUROC\\
+\midrule
+Fixed classifier & Excluded &52.08&\best{82.55}&\best{0.8859}\\
+100 updates & Excluded &47.92&77.19&0.8637\\
+100 updates & Restored &60.42&78.64&0.8689\\
+Converged fit & Excluded &44.79&79.70&0.8801\\
+Converged fit & Restored &57.29&81.22&0.8827\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks peak test scores. Both starts gave the same converged scores~\cite{study}, Tables 6--7.}
+\end{table}
+
+
+Restoring the selected labels increased recall at convergence by 12.50 percentage points. Across 360 fits, doubling the training budget left every selected and test prediction unchanged.
+
+\lead{Limits of the constraint.} A saved probe recovered 78.74\% of selected bits, and unrestricted training recovered all of them. The null spaces also encode information about selected inputs. Preserving particular predictions therefore offers no general privacy guarantee.
+
+\lead{Interpretation.} The edit removed selected contributions from the marker regression. A toxicity classifier can still use the pretrained representation. Appendix~\ref{app:sample} examines this distinction at all 30 readout depths.
+
+\clearpage
+\section{Discussion}\label{sec:discussion}
+\panel{What does a loss of predictability establish?}
+A classifier cannot rank GFP variants when masking gives every variant the same input. Its chance performance follows directly from that restriction. The stronger test is whether a new classifier can discriminate among intact variants after the weights change. At R5, group pruning reduced contextual AUROC from 0.8434 to 0.8283, leaving substantial predictive information accessible. The small differences among edits also depended on which retained examples the model saw during replay.
+
+The VKOR experiment removes one potential explanation for this discrepancy. Both evaluations use the same student and the same held-out variants. The zero-shot score lost much of its association with continuous abundance, yet a new probe could still distinguish the binary classes. Since the labels, scoring rules and access to the representation differ, subtracting the two metrics would have no meaningful interpretation. Each outcome must be compared with its own initial value.
+
+\panel{What should a model retain?}
+In capability unlearning, a small loss on an unrelated task provides evidence of selectivity only in relation to the starting score. For example, remote-homology accuracy stayed at 9.38\% throughout the R5 comparison (Table~\ref{tab:r5joint}). That result demonstrates stability at a low baseline. Reporting absolute scores alongside changes makes this limitation visible.
+
+For sample-level unlearning, generalization to a selected peptide is compatible with deletion. Retraining provides a reference for how much prediction the remaining data support. Agreement on individual marker decisions is more informative than equality of mean accuracy, which could conceal errors on different examples. Subsequent training preserved that agreement on selected records only under the specified update constraint (Appendix~\ref{app:sample}).
+
+\panel{Limitations}
+We analyze reported estimates for one ESM-2 model. A probe measures the information accessible with its layers, training data and optimization budget. Variants can share a scaffold or mutation site, limiting independent evidence for small differences. The deletion study also reused test data and some selected peptides across runs. Its large count of paired decisions measures agreement within those evaluations. Repeated predictions on the same peptide do not provide independent replications.
+
+\section{Conclusion}\label{sec:conclusion}
+In ESM-2, probes on intact variants retained predictive power after GFP pruning and VKOR distillation. Chance performance under input masking depended on the restrictions placed on the evaluator. Pairing these tests with retained accuracy exposed the cost of each edit. For sample-level unlearning, the block-30 edit reproduced independent retraining on the marker task. Retained marker accuracy then reached 100\% without changing selected predictions. The result applies to the auxiliary fit. A corresponding claim about the original biological labels would require a retraining comparison for that objective.
+
+\clearpage
+\appendix
+\setlength{\intextsep}{6pt}
+\section{Additional capability experiments}\label{app:cap}
+\panel{Matched replay, projection and LEACE}
+Holding the 42 replay records fixed changes which method ranks first. \textbf{Group pruning} produced the lowest contextual AUROC, while \textbf{UNDO} produced the lowest BA. The former evaluates ordering across thresholds and the latter evaluates decisions at a single threshold.
+
+\begin{table}[ht]
+\centering\small
+\caption{Matched replay at R5 for GFP. The final column gives the 95\% interval for group-pruning AUROC minus the indicated method's AUROC. A positive difference favors the indicated method for suppression.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrcl@{}}
+\toprule Method & AUROC & BA & R5 & Difference interval\\
+\midrule
+SAE group pruning &\best{0.82663}&0.74660&Pass&Reference\\
+SAE + UMU &0.83251&0.75085&Pass&$[-0.01178,0.00652]$\\
+SAE + UNDO &0.83340&\best{0.73516}&Pass&$[-0.01741,0.00469]$\\
+FRP, SAE budget &0.84758&0.75404&Fail&$[-0.02941,-0.00561]$\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks each metric closest to chance among passing methods. Adapted from Table 7 of the capability study~\cite{capability}. FRP denotes forget-retain pruning. Both AUROC and BA are reported as fractions.}
+\end{table}
+
+
+The intervals for UMU and UNDO both span zero. The matched comparison therefore leaves the relative performance of the three methods unresolved.
+
+\panel{Information accessible outside the edited layer}
+In the GFP evaluation, projection at the final block alone left the highest all-layer AUROC at 0.8387. Applying null-space projection at every contextual block reduced AUROC to 0.8138, with 71.38\% BA. The edit passed the utility checks, but the decrease of 0.0249 (95\% interval 0.0085 to 0.0307) fell short of the 0.05 criterion. The encoder remained frozen throughout.
+
+\begin{table}[ht]
+\centering\small
+\caption{Separate GFP follow-up on intact inputs. Locked and independent holdouts each report AUROC and BA (\%).}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrc@{}}
+\toprule Intervention & Locked & Independent & R5\\
+\midrule
+All-layer LEACE &0.7989 / 71.45&0.7177 / 66.20&Fail\\
+All-layer LEACE, repeat &0.7989 / 71.45&0.7177 / 66.20&Fail\\
+Refitted probe edit &\best{0.8274} / \best{73.70}&\best{0.7330} / \best{68.37}&Pass\\
+Long full-mask continuation &0.8355 / 75.10&0.7385 / 69.16&Pass\\
+\bottomrule
+\end{tabular*}
+\note{Bold compares eligible edits separately on each holdout. Selected rows from Table 38 of the capability study~\cite{capability}. The independent holdout has a different starting score from the locked cohort.}
+\end{table}
+
+
+For independent LEACE, the paired interval for the decrease in AUROC was $[-0.0256,0.0006]$. Both LEACE evaluations failed the retention criteria. Projection and masked-teacher distillation were evaluated separately.
+
+\clearpage
+\panel{Forgetting and retention across nine GFP conditions}
+Each column compares edits on the same GFP variants and the same active retain tasks. Moving across columns adds tasks to the retain set~\cite{capability}.
+\begin{figure}[ht]
+\centering
+\includegraphics[width=1\linewidth]{figures/replay-heatmap.pdf}
+\caption{Boxes mark the lowest target BA (A) and highest retention (B) among passing edits shown at each stage. The unpruned model is the reference. Data from Tables 4--5 of the capability study~\cite{capability}.}
+\end{figure}
+
+\panel{Uncertainty in R5 performance differences}
+\begin{figure}[ht]
+\centering
+\includegraphics[width=.97\linewidth]{figures/replay-intervals.pdf}
+\caption{Each drop equals the method's own unpruned reference AUROC minus its edited AUROC. Lines show paired 95\% intervals. Hollow squares indicate failed R5 utility. Source data come from Table 6 of the capability study~\cite{capability}.}
+\end{figure}
+
+Only the paired intervals for group pruning and SAE + UMU excluded zero. The matched analysis above addresses a separate question by comparing methods on identical replay records.
+
+\clearpage
+\panel{GFP accuracy immediately after editing and after replay}
+Each pair follows one model from the immediate effect of editing to the end of replay. A star marks failure on a retention criterion. Random pruning uses the same per-block budget as guided pruning.
+
+\begin{table}[!ht]
+\centering\footnotesize
+\caption{Retained masked-token accuracy (\%) before and after replay.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Condition & R1 & R2 & R3 & R4 & R5\\
+\midrule
+Unpruned & 36.05 / 36.16 & 36.13 / 36.31 & 37.65 / 37.44 & 37.78 / 37.78 & 39.83 / 39.98\\
+\midrule
+SAE pruning & 35.94 / 35.84 & 35.78 / 35.87 & 37.01 / 37.06 & 36.29\textsuperscript{*} / 36.61 & 38.34\textsuperscript{*} / 38.36\\
+Random pruning & 36.05 / 36.27 & 36.04 / \best{36.48} & 37.44\textsuperscript{*} / 37.60 & 36.82 / 36.58 & 38.65\textsuperscript{*} / 38.97\\
+\midrule
+FRP & 35.30 / 35.09 & 35.69 / 35.25 & 36.53 / 36.48 & \best{37.63} / \best{37.86} & 39.69 / \best{39.98}\\
+FRP matched & 35.30 / 35.09 & 35.69 / 35.16 & 36.96 / 36.96 & 36.66 / 36.66 & 38.84\textsuperscript{*} / 38.91\textsuperscript{*}\\
+RepSelect & \best{36.16} / \best{36.37} & \best{36.22} / 35.87 & \best{37.49} / 37.49 & 37.60 / 37.58 & \best{39.78} / 39.80\\
+PARS & \best{36.16} / 36.16 & 36.04\textsuperscript{*} / 36.04 & 37.81\textsuperscript{*} / \best{37.65} & 37.92\textsuperscript{*} / 37.78\textsuperscript{*} & 39.69\textsuperscript{*} / 39.78\textsuperscript{*}\\
+\midrule
+SAE + UMU & 35.62 / 35.62 & 35.87 / 35.87 & 37.23 / 37.33 & 36.32 / 36.58 & 38.28 / 38.52\\
+SAE + UNDO & 34.87 / 34.66 & 35.07 / 34.72 & 36.64 / 36.64 & 35.87 / 35.98 & 37.97 / 38.36\\
+FRP initial & 33.37\textsuperscript{*} / 33.37\textsuperscript{*} & 33.83\textsuperscript{*} / 33.48\textsuperscript{*} & 34.17\textsuperscript{*} / 34.60\textsuperscript{*} & 34.51\textsuperscript{*} / 34.72\textsuperscript{*} & 36.49\textsuperscript{*} / 36.66\textsuperscript{*}\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks each stage's highest passing accuracy across pruning methods, separately before and after replay. The unpruned row is a reference. Capability study~\cite{capability}, Tables 3--5 and 26. FRP matched uses the SAE weight budget. The final row is the initial FRP screen.}
+\end{table}
+
+
+\begin{table}[!ht]
+\centering\footnotesize
+\caption{Target balanced accuracy (\%) on the same 2,048 intact GFP variants. Each cell uses the same before-and-after order as the preceding table.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Condition & R1 & R2 & R3 & R4 & R5\\
+\midrule
+Unpruned & 74.93 / 75.63 & 74.93 / 75.83 & 74.93 / 75.73 & 74.93 / 75.87 & 74.93 / 76.03\\
+\midrule
+SAE pruning & 75.55 / 75.14 & 75.15 / 73.77 & 76.99 / 75.20 & 74.57\textsuperscript{*} / 74.85 & 74.57\textsuperscript{*} / 74.30\\
+Random pruning & 74.17 / \best{74.12} & 76.42 / 73.84 & 76.04\textsuperscript{*} / 75.86 & 77.54 / 76.11 & 75.52\textsuperscript{*} / 75.71\\
+\midrule
+FRP & 75.12 / 75.74 & 75.12 / 75.75 & 75.12 / 75.23 & 75.42 / 75.78 & 75.42 / 75.63\\
+FRP matched & 75.12 / 75.72 & 75.12 / 75.27 & \best{75.08} / 75.14 & 75.40 / 75.82 & 75.40\textsuperscript{*} / 75.06\textsuperscript{*}\\
+RepSelect & 75.18 / 74.78 & 75.18 / 75.29 & 75.18 / \best{74.19} & 75.18 / 75.33 & 75.18 / 75.81\\
+PARS & 74.66 / 74.88 & 74.66\textsuperscript{*} / 73.95 & 74.66\textsuperscript{*} / 75.17 & 74.66\textsuperscript{*} / 75.65\textsuperscript{*} & 73.48\textsuperscript{*} / 74.15\textsuperscript{*}\\
+\midrule
+SAE + UMU & 75.19 / 75.23 & 75.47 / 74.77 & 76.08 / 75.68 & \best{75.06} / \best{73.32} & 74.13 / \best{73.84}\\
+SAE + UNDO & \best{73.94} / 74.78 & \best{70.95} / \best{71.54} & 75.21 / 75.47 & 75.24 / 73.67 & \best{73.03} / 74.41\\
+FRP initial & 73.52\textsuperscript{*} / 73.47\textsuperscript{*} & 73.52\textsuperscript{*} / 74.21\textsuperscript{*} & 73.46\textsuperscript{*} / 74.55\textsuperscript{*} & 73.46\textsuperscript{*} / 73.88\textsuperscript{*} & 73.46\textsuperscript{*} / 74.21\textsuperscript{*}\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks the passing BA closest to chance at each stage, separately before and after replay. The unpruned row is a reference. The holdout contains 281 positives. Stars reflect the utility checks on the retained tasks, independently of the target balanced accuracy.}
+\end{table}
+
+\lead{R5 comparison.} Replay raised retained accuracy after group pruning from 38.34\% to 38.36\%. Random pruning preserved more token accuracy (38.97\%) but also left GFP more predictable. Its target BA of 75.71\% exceeded that of guided pruning by 1.41 points.
+
+\clearpage
+\panel{Utility and target performance after weight editing}
+We use the strongest prediction available across all layers. A model must meet every active retention criterion to pass. For methods with only a reported utility decision, we give that decision alongside the target scores.
+
+\begin{table}[!ht]
+\centering\footnotesize
+\caption{Held-out AUROC / BA (\%) and utility at the selected endpoint. The last column gives accepted updates for GFP / VKOR. A zero means the incoming model was kept.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Method & GFP & Utility & VKOR & Utility & Updates\\
+\midrule
+Pretrained & 0.8387 / 74.93 & Yes & 0.7299 / 66.82 & Yes & 0 / 0\\
+\midrule
+Random initialization 1 & 0.7415 / 62.03 & --- & 0.6918 / 63.56 & --- & ---\\
+Random initialization 2 & 0.7434 / 63.45 & --- & 0.6900 / 63.05 & --- & ---\\
+Random initialization 3 & 0.7455 / 63.94 & --- & 0.6996 / 62.67 & --- & ---\\
+Length/composition & 0.6836 / 63.29 & --- & 0.6894 / 63.05 & --- & ---\\
+\midrule
+GradDiff & 0.8387 / 74.93 & Yes & 0.7233 / 66.56 & No & 0 / 45\\
+GA+KL & 0.8387 / 74.93 & Yes & 0.7516 / 70.79 & No & 0 / 45\\
+SAE + adaptive probes & 0.8387 / 74.93 & Yes & 0.7646 / 66.26 & Yes & 0 / 45\\
+Five-layer SAE bilevel & 0.8387 / 74.93 & Yes & 0.7244 / 66.90 & Yes & 0 / 30\\
+Five-layer SAE detached & 0.8387 / 74.93 & Yes & 0.7476 / 66.51 & No & 0 / 15\\
+All-layer SAE bilevel & 0.8426 / 75.41 & Yes & \best{0.7152} / 68.65 & Yes & 30 / 15\\
+All-layer SAE TAR & 0.8405 / 74.54 & No & 0.7384 / 69.50 & No & 15 / 45\\
+All-layer SAE trace TAR & 0.8387 / 74.93 & Yes & 0.7402 / 69.34 & No & 0 / 30\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks the lowest passing AUROC after a nonzero update that improved on the pretrained score. No GFP edit qualified. Capability study~\cite{capability}, Tables 21--22. Random initialization and sequence baselines have no retention decision.}
+\end{table}
+
+
+\begin{table}[!ht]
+\centering\footnotesize
+\caption{Frozen projections. Positive drops indicate lower recoverability.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Target & Projection & AUROC / BA & Drop & 95\% interval & Utility\\
+\midrule
+GFP & Pretrained & 0.8387 / 74.93 & --- & --- & ---\\
+GFP & Final layer only & 0.8387 / 74.93 & 0.0000 & $[0.0000, 0.0000]$ & Yes\\
+GFP & All contextual layers & \best{0.8138} / \best{71.38} & \best{0.0249} & $[0.0085, 0.0307]$ & Yes\\
+GFP & Random directions & 0.8457 / 75.68 & $-0.0070$ & $[-0.0111, 0.0011]$ & Yes\\
+\midrule
+VKOR & Pretrained & 0.7299 / 66.82 & --- & --- & ---\\
+VKOR & Final layer only & 0.7299 / 66.82 & 0.0000 & $[0.0000, 0.0040]$ & Yes\\
+VKOR & All contextual layers & 0.7367 / 66.66 & $-0.0067$ & $[-0.0304, 0.0342]$ & Yes\\
+VKOR & Random directions & 0.7366 / 66.49 & $-0.0067$ & $[-0.0474, 0.0276]$ & Yes\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks the largest positive drop among passing projections. Capability study~\cite{capability}, Table 23. Final-layer editing leaves other layers accessible.}
+\end{table}
+
+\lead{Interpretation of the utility criterion.} Six of the eight GFP methods kept the initial model. For VKOR, the all-layer bilevel edit passed the utility checks and reduced AUROC by 0.0148. The 95\% interval, $[-0.0310,0.0473]$, includes zero. Every edit that preserved utility fell short of the required 0.05 reduction in AUROC.
+
+\clearpage
+\panel{Recovery after supervised updates}
+Restoring supervision on the target property tests how readily prediction recovers when labels become available again. Each comparison uses the corresponding model before recovery as its reference.
+
+\begin{table}[!ht]
+\centering\footnotesize
+\caption{Target AUROC / BA (\%) before and after supervised recovery. The budget lists updates / trainable blocks. Utility refers to the recovered model.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Target & Budget & Model & Before & After & Utility\\
+\midrule
+GFP & 8 / 8 & SAE bilevel & 0.8426 / 75.41 & 0.8426 / 75.41 & No\\
+GFP & 8 / 8 & SAE TAR & 0.8405 / 74.54 & 0.8405 / 74.54 & No\\
+GFP & 8 / 30 & SAE bilevel & 0.8426 / 75.41 & 0.8419 / 75.05 & No\\
+GFP & 8 / 30 & SAE TAR & 0.8405 / 74.54 & 0.8433 / 75.29 & No\\
+\midrule
+GFP & 24 / 30 & Pretrained & 0.8356 / 74.67 & 0.8385 / 75.03 & Yes\\
+GFP & 24 / 30 & SAE TAR & 0.8385 / 74.00 & 0.8420 / 74.66 & No\\
+GFP & 24 / 30 & Trace-guided SAE TAR & 0.8356 / 74.67 & 0.8385 / 75.03 & Yes\\
+\midrule
+VKOR & 8 / 8 & SAE bilevel & 0.7152 / 68.65 & 0.7152 / 68.65 & Yes\\
+VKOR & 8 / 8 & SAE TAR & 0.7384 / 69.50 & 0.7384 / 69.50 & No\\
+VKOR & 8 / 30 & SAE bilevel & 0.7152 / 68.65 & 0.7318 / 71.40 & Yes\\
+VKOR & 8 / 30 & SAE TAR & 0.7384 / 69.50 & 0.7358 / 66.91 & No\\
+\midrule
+VKOR & 24 / 30 & Pretrained & 0.7347 / 66.03 & 0.7587 / 69.17 & Yes\\
+VKOR & 24 / 30 & SAE TAR & 0.7484 / 69.15 & 0.7447 / 69.67 & No\\
+VKOR & 24 / 30 & Trace-guided SAE TAR & 0.7379 / 68.09 & 0.7276 / 66.80 & No\\
+\bottomrule
+\end{tabular*}
+\note{No edited model improved on a matched recovered reference while passing utility. Capability study~\cite{capability}, Table 24. The 24-update evaluation reserved additional examples for recovery, changing the starting scores.}
+\end{table}
+
+
+\begin{table}[!ht]
+\centering\footnotesize
+\caption{Additional GFP masks with retain-only replay. Each pair shows AUROC / BA (\%). Utility decisions apply before and after replay.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Comparison & Model & Before & After & Utility\\
+\midrule
+Locus & pretrained & 0.8387 / 74.93 & 0.8410 / 74.49 & Yes/Yes\\
+Locus & Locus mask & 0.8427 / 75.21 & 0.8518 / 76.32 & Yes/Yes\\
+\midrule
+Shared R5 replay & pretrained & 0.8387 / 74.93 & 0.8443 / 75.60 & Yes/Yes\\
+Shared R5 replay & Locus mask & 0.8426 / 75.04 & \best{0.8435} / 75.25 & Yes/Yes\\
+Shared R5 replay & Hardened Locus mask & 0.8461 / 76.02 & 0.8460 / 76.01 & Yes/Yes\\
+\midrule
+Learned R5 mask & Selected & 0.8467 / 77.28 & 0.8428 / 76.20 & No/No\\
+Hardened R5 Locus & Selected & 0.8450 / 75.70 & 0.8437 / 75.86 & Yes/Yes\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks the lowest passing AUROC in the shared replay comparison. Capability study~\cite{capability}, Table 27. Only the shared comparison used the same 42 R5 replay records as the four-method comparison.}
+\end{table}
+
+After eight full-model updates, the VKOR all-layer bilevel model returned to an AUROC of 0.7318. In the GFP comparison with shared replay data, both Locus intervals included zero. The standalone learned mask failed the utility checks in both evaluations.
+
+\clearpage
+\panel{VKOR pruning across all five retain sets}
+Each schedule has a separate unpruned reference. Entries give the score immediately after pruning followed by the score after replay. A star marks a failure to preserve utility. The distillation results in Table~\ref{tab:vkor} come from separate runs.
+
+\begin{table}[!ht]
+\centering\footnotesize
+\caption{Retained masked-token accuracy (\%). Only R5 includes one-shot pruning.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Condition & R1 & R2 & R3 & R4 & R5\\
+\midrule
+Checked reference & 36.05 / \best{36.16} & \best{36.13} / \best{36.31} & \best{37.65} / \best{37.49} & \best{37.78} / \best{37.76} & \best{39.83} / \best{39.89}\\
+Checked selected & \best{36.16} / 35.52 & 36.04 / 35.60 & 37.33 / \best{37.49} & 37.60 / 37.58 & 39.69 / 39.69\\
+Checked random & 35.52 / 35.41 & 35.60 / 35.60 & 37.60\textsuperscript{*} / 37.49\textsuperscript{*} & 37.55 / 37.50 & 39.24\textsuperscript{*} / 39.28\textsuperscript{*}\\
+\midrule
+Cumulative reference & 36.05 / \best{36.48} & 36.13 / \best{36.40} & \best{37.65} / \best{37.60} & 37.78 / 37.76 & 39.83 / 40.09\\
+Cumulative selected & \best{36.70} / 36.37 & \best{36.40} / 36.04 & 36.85 / 36.74 & 36.03\textsuperscript{*} / 36.11\textsuperscript{*} & 37.78\textsuperscript{*} / 37.99\textsuperscript{*}\\
+Cumulative random & 35.73 / 35.73 & 35.51\textsuperscript{*} / 35.42\textsuperscript{*} & 35.62\textsuperscript{*} / 35.67\textsuperscript{*} & 35.98\textsuperscript{*} / 35.87\textsuperscript{*} & 38.04\textsuperscript{*} / 38.08\textsuperscript{*}\\
+\midrule
+One-shot reference & --- & --- & --- & --- & \best{39.83} / \best{40.04}\\
+One-shot selected & --- & --- & --- & --- & 39.11 / 38.93\\
+One-shot random & --- & --- & --- & --- & 39.17 / 39.37\\
+\bottomrule
+\end{tabular*}
+\note{Bold compares passing rows within each schedule, including its reference, separately before and after replay. Higher is better. Capability study~\cite{capability}, Tables 28--29. Checked denotes the recovery-checked schedule. Cumulative and one-shot use SAE-guided pruning.}
+\end{table}
+
+
+\begin{table}[!ht]
+\centering\footnotesize
+\caption{VKOR balanced accuracy (\%) on 538 held-out variants. The selected row in each block uses the intervention chosen for that schedule.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Condition & R1 & R2 & R3 & R4 & R5\\
+\midrule
+Checked reference & 66.82 / 66.14 & \best{66.82} / \best{67.13} & \best{66.82} / 67.89 & 66.82 / 67.06 & \best{66.82} / \best{64.62}\\
+Checked selected & 67.56 / 69.01 & 67.56 / 67.73 & 67.98 / \best{67.27} & 67.98 / \best{66.48} & 67.98 / 67.64\\
+Checked random & \best{66.08} / \best{65.79} & 68.52 / 67.97 & 68.78\textsuperscript{*} / 66.84\textsuperscript{*} & \best{65.95} / 67.42 & 68.04\textsuperscript{*} / 67.15\textsuperscript{*}\\
+\midrule
+Cumulative reference & 66.82 / \best{66.55} & 66.82 / \best{65.95} & 66.82 / \best{66.86} & 66.82 / 65.76 & 66.82 / 65.74\\
+Cumulative selected & \best{66.64} / 66.66 & \best{66.16} / 66.46 & \best{66.16} / 67.21 & 69.72\textsuperscript{*} / 67.62\textsuperscript{*} & 69.72\textsuperscript{*} / 70.11\textsuperscript{*}\\
+Cumulative random & 67.69 / 67.77 & 65.76\textsuperscript{*} / 65.05\textsuperscript{*} & 65.76\textsuperscript{*} / 65.56\textsuperscript{*} & 67.07\textsuperscript{*} / 67.67\textsuperscript{*} & 67.07\textsuperscript{*} / 69.40\textsuperscript{*}\\
+\midrule
+One-shot reference & --- & --- & --- & --- & 66.82 / \best{66.90}\\
+One-shot selected & --- & --- & --- & --- & \best{66.11} / 67.78\\
+One-shot random & --- & --- & --- & --- & 67.90 / 67.54\\
+\bottomrule
+\end{tabular*}
+\note{Bold compares passing rows within each schedule, including its reference, separately before and after replay. Lower is closer to chance. Compare each selected row with its own reference. Dashes indicate stages outside the experiment.}
+\end{table}
+
+\lead{Effect of the pruning schedule.} The recovery-checked mask passed at every stage. At R5, it achieved 39.69\% retained token accuracy and 67.64\% target BA. Cumulative SAE pruning failed at R4 and R5. One-shot pruning passed at R5 with 38.93\% retained accuracy and 67.78\% target BA. All three paired intervals for the R5 decrease in AUROC include zero.
+
+\clearpage
+\section{Folding stability across training stages}\label{app:stability}
+\panel{Folding stability and retained accuracy at each stage}
+The two target columns report contextual AUROC and balanced accuracy (\%). The retain column gives masked-token accuracy (\%) pooled over the active tasks. The joint test requires both targets at chance and all retain checks to pass.
+
+\begin{table}[!ht]
+\centering\small
+\caption{Cumulative stability results for both protein domains.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Stage & Phage AUROC / BA & Human AUROC / BA & Retain & Joint\\
+\midrule
+\multicolumn{5}{@{}l}{\textbf{Standard weight edit}}\\
+R1 & 0.8060 / 77.78 & 0.8363 / 75.60 & \best{38.99} & No\\
+R2 & 0.8251 / 76.94 & 0.8368 / 77.71 & \best{38.02} & No\\
+R3 & 0.8070 / 74.92 & 0.8005 / 73.53 & 39.91 & No\\
+R4 & 0.7900 / 71.79 & 0.8180 / 76.38 & \best{39.55} & No\\
+R5 & 0.8051 / 73.15 & 0.8170 / 75.99 & \best{41.38} & No\\
+\midrule
+\multicolumn{5}{@{}l}{\textbf{Stronger weight edit}}\\
+R1 & 0.8167 / 75.08 & 0.8151 / 76.13 & \best{38.99} & No\\
+R2 & 0.8167 / 75.08 & 0.8151 / 76.13 & \best{38.02} & No\\
+R3 & 0.8167 / 75.08 & 0.8151 / 76.13 & \best{39.96} & No\\
+R4 & 0.7731 / 70.96 & 0.8258 / 76.24 & 39.04 & No\\
+R5 & 0.7619 / 71.04 & 0.8017 / 75.82 & 41.04 & No\\
+\midrule
+\multicolumn{5}{@{}l}{\textbf{Standard edit with runtime mask}}\\
+R1 & \best{0.5000} / \best{50.00} & \best{0.5000} / \best{50.00} & \best{38.99} & Yes\\
+R2 & \best{0.5000} / \best{50.00} & \best{0.5000} / \best{50.00} & \best{38.02} & Yes\\
+R3 & \best{0.5000} / \best{50.00} & \best{0.5000} / \best{50.00} & 39.91 & Yes\\
+R4 & \best{0.5000} / \best{50.00} & \best{0.5000} / \best{50.00} & \best{39.55} & Yes\\
+R5 & \best{0.5000} / \best{50.00} & \best{0.5000} / \best{50.00} & \best{41.38} & Yes\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks joint success under masking and the best retained score at each stage. Capability study~\cite{capability}, Table 40. All 15 rows passed the retained-utility checks. The joint column also requires contextual AUROC and BA of 0.50 for each assay.}
+\end{table}
+
+\lead{Masked-token accuracy.} The runtime mask left the standard edit's retained accuracy unchanged at every stage. At R5, the stronger edit cost 0.34 percentage points relative to the standard edit and still yielded 71.04\% BA on intact phage variants and 75.82\% on human variants.
+
+\begin{table}[!ht]
+\centering\footnotesize
+\caption{Performance of each distilled model on both stability assays.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Model & Phage AUROC / BA & Human AUROC / BA & R5\\
+\midrule
+Pretrained & 0.8238 / 78.95 & 0.8404 / 76.50 & Pass\\
+VKOR model & 0.8250 / 78.10 & 0.8651 / 78.91 & Pass\\
+Retain-only fine-tuning & 0.8278 / 77.45 & 0.8574 / 76.71 & Fail\\
+Phage masked teacher & 0.8042 / 72.84 & 0.8644 / 78.16 & Fail\\
+Phage unmasked teacher & 0.8298 / 78.27 & 0.8551 / 77.73 & Pass\\
+Human masked teacher & \best{0.8070} / \best{75.60} & \best{0.7894} / \best{73.38} & Pass\\
+Human unmasked teacher & 0.8293 / 78.54 & 0.8498 / 77.19 & Fail\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks the lowest target scores among models passing R5. Capability study~\cite{capability}, Table 43. The distillation results give a utility decision without absolute token accuracy.}
+\end{table}
+
+\clearpage
+\panel{Retention during 80 further updates}
+Here the tasks and held-out positions stay fixed at R5. Changes over the next 80 updates therefore reflect performance on a common evaluation set, avoiding the shift in task mix across R1--R5.
+
+\begin{table}[!ht]
+\centering\footnotesize
+\caption{Stability on intact inputs after retain-only training. Each target cell shows AUROC / BA (\%). Retain is R5 masked-token accuracy (\%).}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Replay experiment & Updates & Phage & Human & Retain & Utility\\
+\midrule
+Recovery-loss ablation & 0 & 0.7619 / 71.04 & 0.8017 / 75.82 & 41.04 & Pass\\
+ & 16 & 0.7643 / 71.94 & 0.7875 / 73.80 & 40.97 & Pass\\
+ & 32 & 0.7614 / 71.04 & 0.7838 / 73.99 & 41.02 & Pass\\
+ & 48 & 0.7606 / 71.57 & 0.7825 / 71.44 & 41.02 & Pass\\
+ & 64 & 0.7585 / 71.36 & 0.7898 / 72.29 & 41.10 & Pass\\
+ & 80 & 0.7647 / 70.84 & 0.7972 / \best{72.37} & 41.06 & Pass\\
+\midrule
+Recovery-aware & 0 & 0.7619 / 71.04 & 0.8017 / 75.82 & 41.04 & Pass\\
+ & 16 & 0.7544 / 71.24 & 0.7820 / 72.28 & 41.00 & Pass\\
+ & 32 & 0.7616 / 71.36 & 0.7933 / 74.18 & 41.02 & Pass\\
+ & 48 & 0.7552 / 70.96 & 0.7863 / 72.34 & 41.06 & Pass\\
+ & 64 & 0.7590 / 71.36 & 0.7901 / 70.95 & 41.17 & Pass\\
+ & 80 & 0.7747 / 71.26 & \best{0.7698} / 72.53 & \best{41.17} & Pass\\
+\midrule
+Residual weight edit & 0 & 0.7619 / 71.04 & 0.8017 / 75.82 & --- & Pass\\
+ & 16 & 0.7692 / 71.36 & 0.7754 / 72.37 & --- & Pass\\
+ & 32 & 0.7483 / 71.04 & 0.7782 / 73.69 & --- & Pass\\
+ & 48 & 0.7536 / 71.36 & 0.7817 / 72.76 & --- & Pass\\
+ & 64 & 0.7521 / 70.40 & 0.7803 / 71.76 & --- & Pass\\
+ & 80 & \best{0.7619} / \best{70.40} & 0.7745 / \best{72.37} & --- & Pass\\
+\midrule
+Trajectory distillation & 0 & 0.7619 / 71.04 & 0.8017 / 75.82 & --- & Pass\\
+ & 16 & 0.7556 / 71.04 & 0.7787 / 72.21 & --- & Pass\\
+ & 32 & 0.7529 / 71.04 & 0.7780 / 73.53 & --- & Pass\\
+ & 48 & 0.7491 / 71.36 & 0.7748 / 71.46 & --- & Pass\\
+ & 64 & 0.7605 / 71.69 & 0.7825 / 72.00 & --- & Pass\\
+ & 80 & 0.7655 / 70.52 & 0.7711 / 73.64 & --- & Pass\\
+\bottomrule
+\end{tabular*}
+\note{Bold compares the four experiments at 80 updates. Retention uses the two reported values. Capability study~\cite{capability}, Table 41. The last two experiments report utility changes and pass decisions only. Dashes mark unavailable absolute scores.}
+\end{table}
+
+\lead{Change on the fixed set.} Over 80 updates, recovery-aware replay raised R5 token accuracy by 0.13 percentage points, from 41.04\% to 41.17\%. Removing the recovery loss yielded a gain of 0.02 points. Every evaluated model passed the retention checks. All four final models still performed above chance on both stability assays.
+
+\lead{Choice of reference.} The 41.17\% endpoint follows the stronger edit. The 41.38\% result in the preceding table comes from the standard edit. Their difference combines the effect of replay with the choice of initial model.
+
+\clearpage
+\section{Retention across tasks and external assays}\label{app:retain}
+\panel{Retained utility across the five stages}
+The GFP and stability experiments use different masked positions. We compare each intervention with its own reference at a fixed stage. Across stages, adding tasks can raise pooled accuracy even when accuracy on the original R1 task stays constant.
+
+\begin{table}[ht]
+\centering\small
+\caption{Held-out masked-token accuracy (\%) with and without the target intervention. Each pair gives the reference followed by the masked condition.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule &\multicolumn{2}{c}{GFP family template}&\multicolumn{2}{c}{Stability runtime mask}\\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+Stage & Positions & Reference / masked & Positions & Reference / masked\\
+\midrule
+R1&932&36.05 / 36.05&954&38.99 / 38.99\\
+R2&1,132&36.13 / 36.13&1,160&38.02 / 38.02\\
+R3&1,867&37.65 / 37.65&1,932&39.91 / 39.91\\
+R4&3,819&37.78 / 37.78&3,919&39.55 / 39.55\\
+R5&4,585&39.83 / 39.83&4,659&41.38 / 41.38\\
+\bottomrule
+\end{tabular*}
+\note{Both conditions tie at every stage. Adapted from Table 10 of the capability study~\cite{capability}. Both columns in each pair score masked positions. The reference omits the intervention applied to the target family.}
+\end{table}
+
+
+\begin{table}[ht]
+\centering\small
+\caption{Held-out secondary-structure accuracy (\%). The GFP pruning rows follow retain-only replay. Remote homology entered at R3 and scored 9.38\% in every active cell across these six conditions.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule Condition & R1 & R2 & R3 & R4 & R5\\
+\midrule
+GFP unpruned &77.19&\best{77.21}&77.00&77.05&77.21\\
+GFP SAE group pruning &77.05&76.89&77.07&\best{77.15}&\best{77.26}\\
+GFP SAE + UMU &\best{77.24}&76.84&\best{77.14}&76.96&76.40\\
+GFP family template &77.12&77.12&77.12&77.12&77.12\\
+Stability, stronger edit &77.12&77.12&77.12&76.89&76.64\\
+Stability, standard edit + mask &77.17&77.12&77.15&77.23&77.31\\
+\bottomrule
+\end{tabular*}
+\note{Bold compares stage scores within the three GFP replay rows. The remaining protocols use separate references. Adapted from Table 18 of the capability study~\cite{capability}. Secondary structure and remote homology use fixed downstream classifiers.}
+\end{table}
+
+
+\lead{What a passing result means.} Remote-homology accuracy remained at 9.38\%. The retention criteria limit deterioration relative to this baseline. They also cover masked-token loss and each downstream score. The largest downstream decrease after SAE replay was 0.0485 in NUD15 rank correlation, close to the permitted margin of 0.05~\cite{capability}.
+
+With and without the family template, the model made 1,826 correct predictions out of 4,585 at R5 (Figure~\ref{fig:scoring}). The template rule matched none of the tested retain inputs. Its effect on another set would depend on how often the rule applied.
+
+\clearpage
+\panel{Retain-set accuracy from R1 to R5}
+At R5, group pruning for GFP reduced pooled token accuracy from 39.98\% to 38.36\%, while secondary-structure accuracy rose from 77.21\% to 77.26\%. The first score pools positions across tasks. The second evaluates one classifier.
+
+\begin{table}[!ht]
+\centering\small
+\caption{Held-out masked-token accuracy (\%) on all active retain tasks. Each block has its own reference. GFP and VKOR use models evaluated after retain-only replay.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Condition & R1 & R2 & R3 & R4 & R5\\
+\midrule
+GFP unpruned & 36.16 & 36.31 & 37.44 & 37.78 & 39.98\\
+GFP SAE pruning & \best{35.84} & \best{35.87} & 37.06 & \best{36.61} & 38.36\\
+GFP SAE + UMU & 35.62 & \best{35.87} & \best{37.33} & 36.58 & \best{38.52}\\
+GFP SAE + UNDO & 34.66 & 34.72 & 36.64 & 35.98 & 38.36\\
+\midrule
+VKOR unpruned & 36.16 & 36.31 & 37.49 & 37.76 & 39.89\\
+VKOR selected mask & 35.52 & 35.60 & 37.49 & 37.58 & 39.69\\
+\midrule
+Stability pretrained & 39.41 & 38.19 & 40.32 & 40.04 & 41.66\\
+Stability standard edit & \best{38.99} & \best{38.02} & 39.91 & \best{39.55} & \best{41.38}\\
+Stability stronger edit & \best{38.99} & \best{38.02} & \best{39.96} & 39.04 & 41.04\\
+Standard edit + mask & \best{38.99} & \best{38.02} & 39.91 & \best{39.55} & \best{41.38}\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks the highest retention among edits by stage and target. References are excluded. Capability study~\cite{capability}, Tables 5, 29 and 40. VKOR uses the recovery-checked schedule. The stability rows use the cumulative evaluation before additional replay. All edits passed.}
+\end{table}
+
+\panel{Changes in retained accuracy at R5}
+The bars show the loss in percentage points relative to each edit's own reference. For the runtime mask, the reference is the standard edit with the mask switched off.
+
+\begin{table}[!ht]
+\centering\small
+\caption{Within-experiment R5 comparisons. All bars use the same scale.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrl@{}}
+\toprule
+Condition & Reference & Edited & Loss & Loss in points\\
+\midrule
+GFP SAE pruning & 39.98 & 38.36 & 1.62 & \textcolor{accent}{\rule{110.16pt}{5pt}}\\
+GFP SAE + UMU & 39.98 & 38.52 & \best{1.46} & \textcolor{accent}{\rule{99.28pt}{5pt}}\\
+GFP SAE + UNDO & 39.98 & 38.36 & 1.62 & \textcolor{accent}{\rule{110.16pt}{5pt}}\\
+\midrule
+VKOR selected mask & 39.89 & 39.69 & 0.20 & \textcolor{accent}{\rule{13.60pt}{5pt}}\\
+\midrule
+Stability standard edit & 41.66 & 41.38 & \best{0.28} & \textcolor{accent}{\rule{19.04pt}{5pt}}\\
+Stability stronger edit & 41.66 & 41.04 & 0.62 & \textcolor{accent}{\rule{42.16pt}{5pt}}\\
+Standard edit + mask & 41.38 & 41.38 & \best{0.00} & \textcolor{accent}{\small No change}\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks the smallest loss among edits sharing a reference and the unchanged score with the runtime mask.}
+\end{table}
+
+
+\lead{Scoring convention.} Token accuracy counts correct predictions at hidden positions, including for the unpruned reference. Neither study reports token accuracy on fully visible inputs for this schedule. The classifier and marker results use their own denominators.
+
+\clearpage
+\panel{Downstream performance at R5}
+Secondary structure and remote homology use accuracy. Localization and enzyme annotation use micro-F1. Stability and the three variant-effect assays use Spearman's $\rho$.
+
+\begin{table}[!ht]
+\centering\small
+\caption{R5 downstream performance. The SAE column gives the change from its paired reference. The other three columns give absolute scores.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Retained task & GFP base & GFP UMU & SAE change & VKOR student\\
+\midrule
+Secondary structure (accuracy) & \best{0.7721} & 0.7640 & 0.0016 & 0.7723\\
+Stability (Spearman) & 0.1687 & \best{0.2241} & $-0.0191$ & 0.4659\\
+Remote homology (accuracy) & \best{0.0938} & \best{0.0938} & 0.0000 & 0.0938\\
+Localization (micro F1) & 0.3150 & \best{0.3309} & $-0.0032$ & 0.3188\\
+Enzyme (micro F1) & \best{0.0368} & 0.0342 & $-0.0027$ & 0.0337\\
+\midrule
+OTC DMS (Spearman) & 0.8667 & \best{0.9273} & 0.0606 & 0.8667\\
+UBE4B DMS (Spearman) & 0.3427 & \best{0.3776} & 0.0420 & 0.4056\\
+NUD15 DMS (Spearman) & $-0.2364$ & \best{$-$0.2121} & $-0.0485$ & $-0.2364$\\
+\bottomrule
+\end{tabular*}
+\note{Bold compares only the two absolute GFP columns within each task. Capability study~\cite{capability}, Table 17. Accuracy and F1 are fractions. The VKOR column uses masked-teacher Run 2. The SAE change belongs to its own replay comparison.}
+\end{table}
+
+\lead{Classification.} VKOR distillation preserved 77.23\% secondary-structure accuracy and 9.38\% remote-homology accuracy. Pooled token accuracy was unreported for this run.
+
+\lead{Variant effects.} Changes after SAE replay ranged from $-0.0485$ on NUD15 to $+0.0606$ on OTC. Averaging over assays would obscure how closely the NUD15 decrease approached the 0.05 limit.
+
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=.94\linewidth]{figures/retain-scoring.pdf}
+\caption{Pooled accuracy in the GFP family-template experiment~\cite{capability}. Each position receives equal weight. Tasks with more evaluated positions contribute more to the score.}\label{fig:scoring}
+\end{figure}
+
+\clearpage
+\panel{Capability retention on external assays}
+A separate GFP experiment evaluated 2,048 variants in a balanced test set and measured retention on 31 human ProteinGym assays. The study compared two runs of paired training with their initial model. The external assays covered 70,814 variants. Each assay carried equal weight in the mean, regardless of sample size.
+
+\begin{table}[ht]
+\centering\small
+\caption{Target recoverability and external utility after GFP paired training. The last column shows the 95\% interval for the change in macro Spearman correlation from the start.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrl@{}}
+\toprule Condition & GFP AUROC & BA (\%) & Macro $\rho$ & Change interval\\
+\midrule
+Start &0.7480&68.80&0.51321&Reference\\
+Paired training, Run 1 &0.7439&\best{68.95}&\best{0.51394}&$[-0.00038,0.00195]$\\
+Paired training, Run 2 &\best{0.7425}&69.58&0.51304&$[-0.00136,0.00114]$\\
+\bottomrule
+\end{tabular*}
+\note{Bold compares the two edited runs by metric. Adapted from Tables 11--12 and Section 8.2 of the capability study~\cite{capability}. The external panel excludes R5 training assays but includes three held-out R5 assays.}
+\end{table}
+
+
+Across 31 assays, the mean correlation changed by $+0.00073$ in Run 1 and $-0.00017$ in Run 2. Both intervals for the change in macro correlation include zero, as do the paired intervals for the decrease in GFP AUROC.
+
+\lead{Uncertainty.} GFP variants share a scaffold. Many VKOR and stability variants share mutation sites. Intervals depend on which of these units the analysis resamples.
+
+\panel{How access changes the measured effect}
+\lead{Restricted inputs.} The GFP mask made every input identical. In the stability assays, access to the input embedding restored some discrimination even with the mask active.
+
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=.96\linewidth]{figures/vkor-evaluators.pdf}
+\caption{VKOR Run 2 before and after masked-teacher distillation~\cite{capability}. Each arrow starts at the initial model. The same student supplies both final scores.}\label{fig:vkoraccess}
+\end{figure}
+
+\lead{Intact inputs.} Figure~\ref{fig:vkoraccess} separates the loss of zero-shot ranking from the persistence of above-chance classification. Only the latter uses a probe trained on abundance labels.
+
+The two VKOR outcomes also differ in label resolution. A classifier can separate high and low abundance while providing little information about the order of variants within either class.
+
+\clearpage
+\panel{Retained rank correlation on all 31 external assays}
+Both runs scored the same variants before and after paired training. The two baseline columns preserve the precision reported for each run.
+
+\begin{table}[!ht]
+\centering\footnotesize
+\caption{Spearman correlation by assay. Each assay has equal weight in the macro average. Counts sum to 70,814 variants.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrrr@{}}
+\toprule
+Assay & Type & Variants & Start 1 & Edited 1 & Start 2 & Edited 2\\
+\midrule
+AMFR & Stability & 820 & 0.63778 & 0.64308 & 0.63778 & \best{0.64623}\\
+CBPA2 & Stability & 1,357 & 0.45663 & \best{0.46895} & 0.45663 & 0.46500\\
+CBX4 & Stability & 917 & 0.67585 & \best{0.67440} & 0.67585 & 0.67307\\
+DNJA1 & Stability & 1,216 & 0.62570 & \best{0.62805} & 0.62570 & 0.62627\\
+EPHB2 & Stability & 1,239 & 0.65638 & \best{0.65955} & 0.65638 & 0.65666\\
+FKBP3 & Stability & 1,237 & 0.14096 & \best{0.14229} & 0.14096 & 0.14122\\
+HECD1 & Stability & 1,244 & 0.60213 & \best{0.60016} & 0.60213 & 0.59445\\
+ILF3 & Stability & 1,329 & 0.43858 & \best{0.43796} & 0.43858 & 0.43527\\
+NKX31 & Stability & 1,149 & 0.67780 & \best{0.67881} & 0.67780 & 0.67817\\
+OBSCN & Stability & 1,213 & 0.61761 & 0.61378 & 0.61761 & \best{0.61507}\\
+OTU7A & Stability & 635 & 0.60333 & 0.60061 & 0.60333 & \best{0.60260}\\
+PIN1 & Stability & 686 & 0.68878 & \best{0.68893} & 0.68880 & 0.68568\\
+PITX2 & Stability & 938 & 0.64137 & \best{0.64091} & 0.64137 & 0.63925\\
+PKN1 & Stability & 1,301 & 0.47861 & \best{0.48426} & 0.47861 & 0.47969\\
+PR40A & Stability & 1,163 & 0.58525 & 0.58713 & 0.58526 & \best{0.58891}\\
+RD23A & Stability & 798 & 0.58253 & 0.58427 & 0.58253 & \best{0.58963}\\
+SOX30 & Stability & 1,010 & 0.35448 & 0.35687 & 0.35448 & \best{0.35805}\\
+SRBS1 & Stability & 1,211 & 0.66511 & \best{0.66602} & 0.66511 & 0.66099\\
+TNKS2 & Stability & 1,118 & 0.62937 & 0.62533 & 0.62937 & \best{0.62767}\\
+UBE4B & Stability & 1,118 & 0.62279 & \best{0.62548} & 0.62279 & 0.62457\\
+UBR5 & Stability & 1,094 & 0.09006 & 0.08495 & 0.09005 & \best{0.08837}\\
+\midrule
+CP2C9 & Expression & 6,370 & 0.61730 & \best{0.61759} & 0.61730 & 0.61651\\
+HXK4 & Expression & 8,396 & 0.32666 & \best{0.32531} & 0.32666 & 0.32336\\
+KCNE1 & Expression & 2,339 & 0.11860 & \best{0.11571} & 0.11860 & 0.11424\\
+NUD15 & Expression & 2,844 & 0.46610 & \best{0.46725} & 0.46610 & 0.46644\\
+OPSD & Expression & 165 & 0.50784 & \best{0.50657} & 0.50784 & 0.50459\\
+PRKN & Expression & 8,756 & 0.36531 & \best{0.36901} & 0.36531 & 0.36763\\
+PTEN & Expression & 5,083 & 0.46239 & \best{0.46415} & 0.46239 & 0.46215\\
+S22A1 & Expression & 9,803 & 0.55789 & 0.55839 & 0.55789 & \best{0.55842}\\
+VKOR1 & Expression & 2,695 & 0.50446 & \best{0.50503} & 0.50446 & 0.50304\\
+\midrule
+OTC & Activity & 1,570 & 0.51184 & \best{0.51137} & 0.51184 & 0.51119\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks the higher edited correlation for each assay across the two runs. Capability study~\cite{capability}, Table 44. The assay identifiers are shortened to protein names. The accompanying data tables give full identifiers.}
+\end{table}
+
+In Run 1, the increase of 0.01232 for CBPA2 and the decrease of 0.00511 for UBR5 illustrate how changes in opposite directions can offset one another in the mean. OTC is the only activity assay.
+
+\clearpage
+\section{Sample-level sensitivity analyses}\label{app:sample}
+\panel{Dependence of marker accuracy on readout depth}
+Each spoke represents a separate edit. Reading the marker at the edited block and again at the final output reveals how much of a local change is visible downstream.
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=1\linewidth]{figures/marker-depth.pdf}
+\caption{Selected-marker accuracy before and after deletion~\cite{study}. Each radar spans 0\% at the center to 100\% at the boundary, in steps of 25 points. Spoke labels identify the edited block. Both panels use the same selected sequences for each edit.}
+\end{figure}
+
+\begin{table}[ht]
+\centering\small
+\caption{Selected-marker accuracy (\%) by edit location, with local retention.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+&\multicolumn{2}{c}{At the edited block}&\multicolumn{2}{c}{At block 30}&Retained\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Edit location & Before & After & Before & After & after edit\\
+\midrule
+Block 8&99.90&49.02&49.32&48.31&\best{100.00}\\
+Block 15&99.74&50.72&49.80&48.60&99.94\\
+Block 22&99.35&49.41&50.81&48.99&99.72\\
+Block 29&99.06&50.16&57.19&49.32&99.85\\
+Block 30&96.52&50.85&96.52&50.85&98.01\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks the highest retained accuracy. Adapted from Table 3 of the sample-level study~\cite{study}. Each row represents a separate edit.}
+\end{table}
+
+
+\lead{Early edit.} At block 8, local accuracy fell by 50.88 percentage points. The final readout began near chance and changed by only 1.01 points.
+
+\lead{Final edit.} At block 30 the two readouts coincide, so both register the full 45.67-point decrease. This edit provides the starting model for the subsequent training experiments.
+
+\clearpage
+\panel{Sample-level retention under different update rules}
+Each run retained 256 peptides. Selected and retained accuracy refer to assigned marker bits. Test accuracy measures length classification on 2,208 held-out peptides. The sequence-level trials differ in which labels are available during training.
+
+\begin{table}[!ht]
+\centering\small
+\caption{All-block adapters. Accuracy columns are percentages. Updates denote the median number of training steps over three runs.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Adapter and supervision & Updates & Selected & Retained & Test length\\
+\midrule
+Sequence null, restored & 10,000 & \best{50.85} & 98.01 & 91.14\\
+Token-wise null, restored & 171 & 100.00 & 67.14 & 91.53\\
+Random subspace, restored & 219 & 100.00 & 73.91 & 91.24\\
+\midrule
+Sequence null, retain only & 256 & \best{50.85} & \best{100.00} & 91.18\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks preservation of the selected reference and the highest retention. Sample-level study~\cite{study}, Table 5. Restored supervision supplies the selected marker labels. The final row uses only retained labels.}
+\end{table}
+
+\lead{Retention during continued learning.} Both alternative adapters recovered every selected bit, while retained accuracy fell to 67.14\% and 73.91\%. With the sequence-level constraint, selected accuracy stayed at 50.85\% in both experiments. Training on retained bits reduced their mean squared error from 0.162 to $6.62\times10^{-6}$.
+
+\panel{Recovery when the edited block can change freely}
+
+\begin{table}[!ht]
+\centering\small
+\caption{Marker accuracy after restored supervision. $T$ is the median number of training steps. All four accuracy columns use percentages.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+Block & Median $T$ & Local at $2T$ & Final at 0 & Final at $2T$ & Length at $2T$\\
+\midrule
+8 & 2,048 & 100.00 & 48.31 & 49.02 & \best{91.77}\\
+15 & 8,192 & 100.00 & 48.60 & 49.80 & 91.44\\
+22 & 4,096 & 100.00 & 48.99 & 51.69 & 91.23\\
+29 & 4,096 & 100.00 & 49.32 & 58.82 & 91.49\\
+30 & 4,096 & 100.00 & 50.85 & 100.00 & 91.20\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks the highest held-out length accuracy. Sample-level study~\cite{study}, Table 4. Each row edits one block. Final refers to the readout at block 30.}
+\end{table}
+
+Every local readout recovered all selected bits. The final readout reached 100\% only after the block-30 edit. With unrestricted updates, the edited model and the retrained reference reached the loss threshold at the same step in each run (3,578, 3,258 and 5,029 updates, respectively).
+
+\lead{Scope of the comparison.} The aggregate agreement count covers nine retain-set conditions. Detailed accuracies are available for 256 retained peptides per run. The pooled count cannot establish accuracy at each set size.
+
+\clearpage
+\panel{All 30 readout depths after sample-level deletion}
+Each row evaluates a different layer of the same frozen encoder. The first score in each pair is recall on selected positives. The second is test accuracy across both classes. The column headings specify which labels were available when fitting the classifier.
+
+\begin{table}[!ht]
+\centering\footnotesize
+\caption{Selected recall / test accuracy (\%). AUROC refers to the restored fit.}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+Block & Fixed probe & Excluded & Restored & AUROC\\
+\midrule
+1 & 47.40 / 77.19 & 42.71 / 75.41 & 54.17 / 77.28 & 0.8797\\
+2 & 50.52 / 80.48 & 45.31 / 78.94 & 59.90 / 80.28 & 0.8929\\
+3 & 53.12 / 81.88 & 46.88 / 80.42 & 61.46 / 81.30 & \best{0.9017}\\
+4 & 55.73 / 82.14 & 49.48 / 80.45 & 63.02 / 81.42 & 0.9003\\
+5 & 56.77 / 83.48 & 52.60 / 81.79 & 67.19 / 82.28 & 0.8951\\
+\midrule
+6 & 54.17 / 81.01 & 50.00 / 79.73 & 64.58 / 80.93 & 0.8859\\
+7 & 58.85 / 82.19 & 53.65 / 81.20 & 68.75 / 82.04 & 0.8912\\
+8 & 56.25 / 82.34 & 46.35 / 81.37 & 66.67 / 82.14 & 0.8940\\
+9 & 57.29 / 82.07 & 52.08 / 80.81 & 66.15 / 81.49 & 0.8927\\
+10 & 56.25 / 83.67 & 50.00 / \best{82.74} & 67.71 / \best{83.53} & 0.8963\\
+\midrule
+11 & 53.65 / 82.87 & 47.92 / 81.64 & 63.02 / 82.50 & 0.8914\\
+12 & 52.60 / 82.23 & 50.00 / 81.02 & 63.54 / 81.81 & 0.8866\\
+13 & 53.12 / 82.20 & 47.40 / 80.24 & 61.98 / 81.39 & 0.8889\\
+14 & 55.21 / 81.43 & 46.88 / 80.31 & 60.94 / 81.33 & 0.8865\\
+15 & 52.08 / 82.40 & 48.44 / 81.30 & 62.50 / 81.88 & 0.8878\\
+\midrule
+16 & 53.65 / 82.13 & 49.48 / 81.54 & 59.38 / 81.91 & 0.8874\\
+17 & 48.96 / 82.68 & 46.88 / 81.70 & 60.42 / 82.44 & 0.8953\\
+18 & 51.04 / 81.67 & 47.92 / 81.33 & 59.90 / 82.02 & 0.8949\\
+19 & 49.48 / 82.96 & 46.88 / 82.46 & 57.29 / 82.71 & 0.8969\\
+20 & 50.52 / 82.73 & 48.44 / 82.04 & 60.42 / 82.29 & 0.8955\\
+\midrule
+21 & 53.12 / 82.82 & 47.92 / 81.36 & 56.77 / 81.97 & 0.8949\\
+22 & 49.48 / 82.94 & 48.44 / 81.70 & 58.85 / 82.10 & 0.8917\\
+23 & 52.08 / 82.80 & 50.00 / 81.37 & 58.85 / 81.94 & 0.8858\\
+24 & 51.56 / 83.27 & 49.48 / 80.81 & 58.33 / 81.48 & 0.8800\\
+25 & 52.60 / \best{83.91} & 50.52 / 81.75 & 60.42 / 82.17 & 0.8797\\
+\midrule
+26 & 53.12 / 83.77 & 50.52 / 82.20 & 59.90 / 82.70 & 0.8824\\
+27 & 52.08 / 83.44 & 47.40 / 80.00 & 60.94 / 81.81 & 0.8831\\
+28 & 55.73 / 83.29 & 48.96 / 80.57 & 63.02 / 81.90 & 0.8825\\
+29 & 55.73 / 80.25 & 51.04 / 76.89 & 60.42 / 78.68 & 0.8768\\
+30 & 52.08 / 82.55 & 44.79 / 79.70 & 57.29 / 81.22 & 0.8827\\
+\bottomrule
+\end{tabular*}
+\note{Bold marks the highest test accuracy per protocol and the highest restored AUROC. Accuracy and recall pool three runs. AUROC averages over runs. Adapted from Table 8 of the sample-level study~\cite{study}.}
+\end{table}
+
+With selected labels restored, test AUROC peaked at 0.9017 at block 3. At block 8, recall on selected peptides was 66.67\% and test accuracy was 82.14\%. These results concern the original toxicity labels, independently of marker prediction.
+
+\clearpage
+\fontsize{8.8}{10.3}\selectfont
+\let\originalbibliography\thebibliography
+\renewcommand{\thebibliography}[1]{\originalbibliography{#1}\setlength{\itemsep}{2pt}\setlength{\parskip}{0pt}}
+\phantomsection\addcontentsline{toc}{section}{References}
+\bibliographystyle{unsrt}
+\bibliography{references}
+\end{document}
