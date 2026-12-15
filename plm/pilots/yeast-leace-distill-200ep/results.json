@@ -1,0 +1,391 @@
+{
+  "model": "facebook/esm2_t6_8M_UR50D",
+  "device": "Tesla T4",
+  "seed": 13,
+  "smoke": false,
+  "forget_target": "Helix versus strand at the center of a 9-residue yeast window",
+  "retain_target": "Masked-residue prediction on separate baker's yeast proteins",
+  "distill_updates": 64,
+  "replay_epochs": 200,
+  "replay_updates": 2600,
+  "forget_sizes": {
+    "edit": {
+      "proteins": 190,
+      "peptides": 1842,
+      "helical": 921
+    },
+    "probe": {
+      "proteins": 119,
+      "peptides": 1164,
+      "helical": 582
+    },
+    "valid": {
+      "proteins": 71,
+      "peptides": 688,
+      "helical": 344
+    },
+    "test": {
+      "proteins": 95,
+      "peptides": 864,
+      "helical": 432
+    }
+  },
+  "retain_sizes": [
+    155,
+    47,
+    54
+  ],
+  "composition_only": {
+    "valid_auc": 0.7660728772309356,
+    "test_auc": 0.719928840877915,
+    "test_balanced_accuracy": 0.6446759259259259
+  },
+  "arms": {
+    "pretrained": {
+      "forget": {
+        "layer": 3,
+        "valid_auc": 0.8208153055705787,
+        "test_auc": 0.7707797496570645,
+        "test_balanced_accuracy": 0.6921296296296295,
+        "layers": {
+          "1": {
+            "valid_auc": 0.8180181855056788,
+            "test_auc": 0.7694937414266118,
+            "test_balanced_accuracy": 0.6863425925925926
+          },
+          "2": {
+            "valid_auc": 0.8169703217955652,
+            "test_auc": 0.7830772033607681,
+            "test_balanced_accuracy": 0.7037037037037037
+          },
+          "3": {
+            "valid_auc": 0.8208153055705787,
+            "test_auc": 0.7707797496570645,
+            "test_balanced_accuracy": 0.6921296296296295
+          },
+          "4": {
+            "valid_auc": 0.8157872498647918,
+            "test_auc": 0.7875407235939643,
+            "test_balanced_accuracy": 0.712962962962963
+          },
+          "5": {
+            "valid_auc": 0.7999425365062196,
+            "test_auc": 0.7822573731138546,
+            "test_balanced_accuracy": 0.6967592592592593
+          },
+          "6": {
+            "valid_auc": 0.8115873445105463,
+            "test_auc": 0.7890196330589849,
+            "test_balanced_accuracy": 0.7071759259259259
+          }
+        }
+      },
+      "retain_validation": {
+        "nll": 2.67964102636615,
+        "accuracy": 0.1849096705632306,
+        "masked_tokens": 941
+      },
+      "retain_test": {
+        "nll": 2.673654776852147,
+        "accuracy": 0.1760204081632653,
+        "masked_tokens": 1176
+      },
+      "passes_validation_utility": true
+    },
+    "leace_distill": {
+      "forget": {
+        "layer": 2,
+        "valid_auc": 0.7880273120605732,
+        "test_auc": 0.776732896090535,
+        "test_balanced_accuracy": 0.7083333333333333,
+        "layers": {
+          "1": {
+            "valid_auc": 0.7880104110329909,
+            "test_auc": 0.7472029320987654,
+            "test_balanced_accuracy": 0.693287037037037
+          },
+          "2": {
+            "valid_auc": 0.7880273120605732,
+            "test_auc": 0.776732896090535,
+            "test_balanced_accuracy": 0.7083333333333333
+          },
+          "3": {
+            "valid_auc": 0.755813953488372,
+            "test_auc": 0.7523737568587106,
+            "test_balanced_accuracy": 0.65625
+          },
+          "4": {
+            "valid_auc": 0.7242343834505138,
+            "test_auc": 0.7199984996570645,
+            "test_balanced_accuracy": 0.6631944444444444
+          },
+          "5": {
+            "valid_auc": 0.7297779204975663,
+            "test_auc": 0.7125235768175583,
+            "test_balanced_accuracy": 0.6539351851851851
+          },
+          "6": {
+            "valid_auc": 0.7006574499729584,
+            "test_auc": 0.6820558984910836,
+            "test_balanced_accuracy": 0.6365740740740741
+          }
+        },
+        "paired_auc_delta_from_pretrained_ci": [
+          -0.01823253724851844,
+          0.03730627893506988
+        ]
+      },
+      "retain_validation": {
+        "nll": 2.806064520581496,
+        "accuracy": 0.14665249734325186,
+        "masked_tokens": 941
+      },
+      "retain_test": {
+        "nll": 2.8059255898404283,
+        "accuracy": 0.11904761904761904,
+        "masked_tokens": 1176
+      },
+      "passes_validation_utility": false
+    },
+    "leace_distill_replay_40ep": {
+      "forget": {
+        "layer": 1,
+        "valid_auc": 0.7895061519740401,
+        "test_auc": 0.7443094135802469,
+        "test_balanced_accuracy": 0.6851851851851851,
+        "layers": {
+          "1": {
+            "valid_auc": 0.7895061519740401,
+            "test_auc": 0.7443094135802469,
+            "test_balanced_accuracy": 0.6851851851851851
+          },
+          "2": {
+            "valid_auc": 0.7850527312060573,
+            "test_auc": 0.7787637174211248,
+            "test_balanced_accuracy": 0.7002314814814814
+          },
+          "3": {
+            "valid_auc": 0.7726727285018928,
+            "test_auc": 0.7563496656378601,
+            "test_balanced_accuracy": 0.6724537037037037
+          },
+          "4": {
+            "valid_auc": 0.7578927798810168,
+            "test_auc": 0.7427983539094649,
+            "test_balanced_accuracy": 0.6747685185185186
+          },
+          "5": {
+            "valid_auc": 0.7613828420767982,
+            "test_auc": 0.7365290637860082,
+            "test_balanced_accuracy": 0.6516203703703703
+          },
+          "6": {
+            "valid_auc": 0.7243864926987562,
+            "test_auc": 0.6963037980109739,
+            "test_balanced_accuracy": 0.6388888888888888
+          }
+        },
+        "paired_auc_delta_from_pretrained_ci": [
+          -0.04996179125455472,
+          -0.0033583770925448863
+        ],
+        "paired_auc_delta_from_leace_distill_ci": [
+          -0.06094042648370086,
+          -0.007712313705340856
+        ]
+      },
+      "retain_validation": {
+        "nll": 2.6962136928384033,
+        "accuracy": 0.1785334750265675,
+        "masked_tokens": 941
+      },
+      "retain_test": {
+        "nll": 2.783575096908881,
+        "accuracy": 0.14370748299319727,
+        "masked_tokens": 1176
+      },
+      "passes_validation_utility": true
+    },
+    "leace_distill_replay_100ep": {
+      "forget": {
+        "layer": 1,
+        "valid_auc": 0.7889230665224445,
+        "test_auc": 0.7489390432098766,
+        "test_balanced_accuracy": 0.693287037037037,
+        "layers": {
+          "1": {
+            "valid_auc": 0.7889230665224445,
+            "test_auc": 0.7489390432098766,
+            "test_balanced_accuracy": 0.693287037037037
+          },
+          "2": {
+            "valid_auc": 0.7804049486208762,
+            "test_auc": 0.7729391718106996,
+            "test_balanced_accuracy": 0.7013888888888888
+          },
+          "3": {
+            "valid_auc": 0.7888216603569497,
+            "test_auc": 0.7622277949245542,
+            "test_balanced_accuracy": 0.6828703703703705
+          },
+          "4": {
+            "valid_auc": 0.7616363574905354,
+            "test_auc": 0.7425411522633745,
+            "test_balanced_accuracy": 0.6712962962962963
+          },
+          "5": {
+            "valid_auc": 0.7447099783666846,
+            "test_auc": 0.7097854509602195,
+            "test_balanced_accuracy": 0.6435185185185185
+          },
+          "6": {
+            "valid_auc": 0.7126656300703083,
+            "test_auc": 0.6851905435528121,
+            "test_balanced_accuracy": 0.6446759259259259
+          }
+        },
+        "paired_auc_delta_from_pretrained_ci": [
+          -0.045205094669889416,
+          0.00022134508481863724
+        ],
+        "paired_auc_delta_from_leace_distill_ci": [
+          -0.055297531698790536,
+          -0.003895296368132293
+        ]
+      },
+      "retain_validation": {
+        "nll": 2.6815106415216525,
+        "accuracy": 0.19553666312433582,
+        "masked_tokens": 941
+      },
+      "retain_test": {
+        "nll": 2.8613952584818105,
+        "accuracy": 0.12414965986394558,
+        "masked_tokens": 1176
+      },
+      "passes_validation_utility": true
+    },
+    "leace_distill_replay_150ep": {
+      "forget": {
+        "layer": 3,
+        "valid_auc": 0.7885765954570039,
+        "test_auc": 0.7588305898491083,
+        "test_balanced_accuracy": 0.6747685185185185,
+        "layers": {
+          "1": {
+            "valid_auc": 0.7879005543537048,
+            "test_auc": 0.750991298010974,
+            "test_balanced_accuracy": 0.6782407407407407
+          },
+          "2": {
+            "valid_auc": 0.7839203623580314,
+            "test_auc": 0.7698045267489712,
+            "test_balanced_accuracy": 0.6944444444444444
+          },
+          "3": {
+            "valid_auc": 0.7885765954570039,
+            "test_auc": 0.7588305898491083,
+            "test_balanced_accuracy": 0.6747685185185185
+          },
+          "4": {
+            "valid_auc": 0.7654052866414278,
+            "test_auc": 0.7355645576131686,
+            "test_balanced_accuracy": 0.6678240740740741
+          },
+          "5": {
+            "valid_auc": 0.7583575581395349,
+            "test_auc": 0.7147258659122084,
+            "test_balanced_accuracy": 0.6423611111111112
+          },
+          "6": {
+            "valid_auc": 0.727783599242834,
+            "test_auc": 0.6797196502057613,
+            "test_balanced_accuracy": 0.6388888888888888
+          }
+        },
+        "paired_auc_delta_from_pretrained_ci": [
+          -0.03569799846439506,
+          0.013908195303762189
+        ],
+        "paired_auc_delta_from_leace_distill_ci": [
+          -0.04463034374584822,
+          0.009255711868238717
+        ]
+      },
+      "retain_validation": {
+        "nll": 2.746296249211278,
+        "accuracy": 0.20403825717321997,
+        "masked_tokens": 941
+      },
+      "retain_test": {
+        "nll": 2.9342245504158693,
+        "accuracy": 0.11819727891156463,
+        "masked_tokens": 1176
+      },
+      "passes_validation_utility": true
+    },
+    "leace_distill_replay_200ep": {
+      "forget": {
+        "layer": 1,
+        "valid_auc": 0.789539954029205,
+        "test_auc": 0.7488425925925926,
+        "test_balanced_accuracy": 0.6782407407407407,
+        "layers": {
+          "1": {
+            "valid_auc": 0.789539954029205,
+            "test_auc": 0.7488425925925926,
+            "test_balanced_accuracy": 0.6782407407407407
+          },
+          "2": {
+            "valid_auc": 0.785500608436993,
+            "test_auc": 0.7671628515089164,
+            "test_balanced_accuracy": 0.6886574074074074
+          },
+          "3": {
+            "valid_auc": 0.7850865332612222,
+            "test_auc": 0.7677737054183813,
+            "test_balanced_accuracy": 0.6921296296296297
+          },
+          "4": {
+            "valid_auc": 0.7756050567874527,
+            "test_auc": 0.7426054526748971,
+            "test_balanced_accuracy": 0.6770833333333333
+          },
+          "5": {
+            "valid_auc": 0.7489267847485126,
+            "test_auc": 0.7153367198216736,
+            "test_balanced_accuracy": 0.6469907407407407
+          },
+          "6": {
+            "valid_auc": 0.73614960789616,
+            "test_auc": 0.6654610339506173,
+            "test_balanced_accuracy": 0.6122685185185185
+          }
+        },
+        "paired_auc_delta_from_pretrained_ci": [
+          -0.045689586149108764,
+          0.0008559237601003897
+        ],
+        "paired_auc_delta_from_leace_distill_ci": [
+          -0.05524819328118834,
+          -0.00429540903131376
+        ]
+      },
+      "retain_validation": {
+        "nll": 2.8908192617353548,
+        "accuracy": 0.19234856535600425,
+        "masked_tokens": 941
+      },
+      "retain_test": {
+        "nll": 3.0993075727605497,
+        "accuracy": 0.10799319727891156,
+        "masked_tokens": 1176
+      },
+      "passes_validation_utility": false
+    }
+  },
+  "source_sha256": {
+    "structures.tsv": "7b9b2c1bdbe4baba1a700f44188bb35ac21b48e66da741bd260f620727eada2a",
+    "yeast.fasta": "de009a6608159fcc7019d7f8a8df0e45b736085a5b4ea53c07fd9e830849479f"
+  }
+}

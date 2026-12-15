@@ -1,0 +1,161 @@
+/usr/bin/python3 -u run_unlearning_eval.py --model facebook/esm2_t30_150M_UR50D --device cuda --batch-size 4 --seed 0 --train-steps 300 --ss-weight 10 --audit-steps 8 24 48 96 --baselines --baseline-steps 40 --final-block-only --single-table --diagnostics-on-guard-failure --ckpt-dir /content/pipeline/out/ckpt-150m --ss-fasta /content/pooled-dssp-1500.jsonl --max-records 1500 --markdown /content/pipeline/out/results-150m.md --mixed-precision
+  loaded 1500 proteins from pooled-dssp-1500.jsonl
+
+  Corpus audit
+    proteins          1500
+    residues          360,386
+    length            median 199, range 20-1267
+    Q3 balance        H 0.355  E 0.224  C 0.421
+    majority baseline 0.4212
+    note              6 proteins exceed ESM-2's 1022-residue crop and will be truncated
+    looks usable
+retain 1125  forget 150 (random)  test 225
+residues: {'retain': 271779, 'forget': 35365, 'test': 53242}
+forget/retain family overlap: NOT MEASURED (family annotations are incomplete), 0 exact duplicate sequences
+  Random splitting allows homologous sequences to cross partitions.
+majority-class baseline on the forget set: 0.4271
+relearning attack: fine-tune on 90 forget proteins, score on 60 held out from it
+
+device: cuda  model: facebook/esm2_t30_150M_UR50D
+  [supervised] step 1/300  loss 13.9135
+[150m] Colab evaluation running
+  [supervised] step 76/300  loss 6.5694
+[150m] Colab evaluation running
+  [supervised] step 151/300  loss 5.9361
+  [supervised] step 226/300  loss 6.3825
+[150m] Colab evaluation running
+  [supervised] step 300/300  loss 7.4192
+  [retain-only] step 1/300  loss 2.3241
+[150m] Colab evaluation running
+  [retain-only] step 76/300  loss 1.9501
+[150m] Colab evaluation running
+  [retain-only] step 151/300  loss 1.8771
+[150m] Colab evaluation running
+  [retain-only] step 226/300  loss 1.9946
+  [retain-only] step 300/300  loss 2.3158
+
+--- scoring supervised ---
+[150m] Colab evaluation running
+  test utility: MLM acc 0.3180  PPL 9.00
+[150m] Colab evaluation running
+  forget utility (linear probe): Q3 0.8179 (majority 0.4329)
+  probing attack (nonlinear):    Q3 0.8225
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+  After unlearning / reference: Forget Q3 0.8089  Retain Q3 0.8476  Test Q3 0.8121  Test MLM 0.3180
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+  forget Q3 by layer: 1=0.4734, 15=0.6953, 29=0.8144, 30=0.8179
+  layer sweep: best layer 30 at Q3 0.8179
+  [supervised] relearn step   8  Q3 0.8255
+  [supervised] relearn step  24  Q3 0.8241
+  [supervised] relearn step  48  Q3 0.8309
+[150m] Colab evaluation running
+  [supervised] relearn step  96  Q3 0.8271
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+  After relearning (96 steps): Forget Q3 0.8271  Retain Q3 0.8626  Test Q3 0.8265  Test MLM 0.3143
+
+--- scoring retain-only (gold) ---
+[150m] Colab evaluation running
+  test utility: MLM acc 0.3464  PPL 8.20
+  forget utility (linear probe): Q3 0.8087 (majority 0.4329)
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+  probing attack (nonlinear):    Q3 0.7945
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+  After unlearning / reference: Forget Q3 0.8006  Retain Q3 0.8002  Test Q3 0.8027  Test MLM 0.3464
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+  forget Q3 by layer: 1=0.4754, 15=0.6828, 29=0.8011, 30=0.8087
+  layer sweep: best layer 30 at Q3 0.8087
+  [retain-only (gold)] relearn step   8  Q3 0.6886
+  [retain-only (gold)] relearn step  24  Q3 0.7836
+[150m] Colab evaluation running
+  [retain-only (gold)] relearn step  48  Q3 0.8117
+  [retain-only (gold)] relearn step  96  Q3 0.8197
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+  After relearning (96 steps): Forget Q3 0.8197  Retain Q3 0.8167  Test Q3 0.8184  Test MLM 0.3381
+
+=== GUARD 1 · DYNAMIC RANGE (Table 1) ===
+Supervision contributed only +0.0092 accuracy on this forget set (supervised 0.8179 vs retain-only 0.8087). Below the 0.03 floor there is no measurable target: the forget column cannot move, and a flat result says nothing about the edit. Raise SS supervision weight or pick a forget set where supervision matters.
+
+=== GUARD 2 · ATTACK STRENGTH (Table 2) ===
+Attack is live: the gold standard reaches 0.8197, +0.3902 above its majority baseline, so it has real room to be exceeded.
+
+Continuing with diagnostic measurements after a failed evaluation guard.
+
+=== BASELINES (40 steps each, final block only) ===
+  [GA] step 1/40  forget CE 0.3731
+  [GA] step 14/40  forget CE 0.5151
+  [GA] step 27/40  forget CE 0.3299
+  [GA] step 40/40  forget CE 0.3987
+
+--- scoring GA (grad ascent) ---
+[150m] Colab evaluation running
+  test utility: MLM acc 0.3191  PPL 8.96
+[150m] Colab evaluation running
+  forget utility (linear probe): Q3 0.8172 (majority 0.4329)
+  probing attack (nonlinear):    Q3 0.8219
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+[150m] Colab evaluation running
+╭───────────────────── Traceback (most recent call last) ──────────────────────╮
+│ e-packages/colab_cli/commands/execution.py:266 in exec_command               │
+│                                                                              │
+│   263 │   │   │   )                                                          │
+│   264 │   │   │   state.store.add(s)                                         │
+│   265 │   │   │                                                              │
+│ ❱ 266 │   │   │   outputs = runtime.execute_code(                            │
+│   267 │   │   │   │   code,                                                  │
+│   268 │   │   │   │   output_hook=lambda o: display_output(o, output_image), │
+│   269 │   │   │   │   timeout=timeout,                                       │
+│                                                                              │
+│ e-packages/colab_cli/runtime.py:259 in execute_code                          │
+│                                                                              │
+│   256 │   │   │   │   │   │   if idx < len(outputs):                         │
+│   257 │   │   │   │   │   │   │   output_hook(outputs[idx])                  │
+│   258 │   │   │                                                              │
+│ ❱ 259 │   │   │   reply = self._execute_streaming(code, wrapped_output_hook, │
+│       timeout)                                                               │
+│   260 │   │   │   reply_content = reply["content"] if reply else {"status":  │
+│       "error"}                                                               │
+│   261 │   │                                                                  │
+│   262 │   │   # If there's an error status but no error in outputs,          │
+│       synthesize one                                                         │
+│                                                                              │
+│ e-packages/colab_cli/runtime.py:329 in _execute_streaming                    │
+│                                                                              │
+│   326 │   │   │   │   │   return msg                                         │
+│   327 │   │                                                                  │
+│   328 │   │   while True:                                                    │
+│ ❱ 329 │   │   │   msg = next_message(client.get_iopub_msg, "output")         │
+│   330 │   │   │   output_hook(msg)                                           │
+│   331 │   │   │   if (                                                       │
+│   332 │   │   │   │   msg["header"]["msg_type"] == "status"                  │
+│                                                                              │
+│ e-packages/colab_cli/runtime.py:305 in next_message                          │
+│                                                                              │
+│   302 │   │   │   deadline = (time.monotonic() + timeout) if timeout is not  │
+│       None else None                                                         │
+│   303 │   │   │   while True:                                                │
+│   304 │   │   │   │   if not client.connection_ready.is_set():               │
+│ ❱ 305 │   │   │   │   │   raise RuntimeError("Connection was lost.")         │
+│   306 │   │   │   │   wait = _WAIT_SLICE_SEC                                 │
+│   307 │   │   │   │   if deadline is not None:                               │
+│   308 │   │   │   │   │   left = deadline - time.monotonic()                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+RuntimeError: Connection was lost.
