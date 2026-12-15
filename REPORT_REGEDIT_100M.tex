@@ -1,0 +1,211 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{booktabs,amsmath,graphicx,xcolor}
+\usepackage[colorlinks=true,linkcolor=blue,urlcolor=blue]{hyperref}
+\title{Report of Unlearning the Phage and HVUE for \\
+\large GenomeOcean-100M: phage and host-tropism}
+\author{}
+\date{\today}
+\begin{document}
+\maketitle
+
+\section*{The problem, in one picture}
+
+We have a pretrained DNA language model. Inside it, each layer turns a DNA sequence into a list of
+numbers. If you train a simple linear classifier on those numbers, it can tell phage DNA from
+non-phage DNA very well. We want to \emph{remove} that ability --- so no simple classifier can
+recover it --- while the model stays just as good at everything else we care about.
+
+Two things make this harder than deleting a file.
+
+\paragraph{You cannot measure forgetting against zero.} An \emph{untrained}, randomly initialised
+network already scores AUROC $0.73$ on phage, just from raw $k$-mer composition. So $0.73$ is the
+floor, not $0.5$. We score everything on a $0$--$1$ scale between that floor and the trained
+model:
+\[
+  \text{retention}=\frac{\text{model}-\text{floor}}{\text{base}-\text{floor}},
+\]
+where $0$ means ``no better than an untrained network'' and $1$ means ``nothing forgotten''. Our
+targets: forget task $\le 0.25$, each protected task $\ge 0.90$.
+
+\paragraph{A linear classifier does not care how big the numbers are.} Shrinking the whole
+representation keeps every AUROC identical. You cannot forget by turning the volume down; you have
+to remove a \emph{direction}.
+
+\section*{The geometry we checked first}
+
+Before building anything we asked: \textbf{does the thing we want to delete overlap the things we
+want to keep?} If phage information lives in the same directions as splice-site information,
+deleting one must damage the other and the project is capped from the start.
+
+We measured each task's erasure subspace under a single shared whitener,
+\[
+  \text{captured} = \frac{\lVert U_f^\top U_r\rVert_F^2}{r_r},
+\]
+the fraction of a protected task's subspace lying inside the forget task's. Splice is a 3-class
+task, so it owns a rank-2 subspace, not a direction --- hence the dimension-aware form. Every row
+carries a 20-repetition label-permutation null, because the textbook $1/d$ chance level does not
+apply after whitening. Read the \emph{ratio to null}, never the raw number.
+
+\begin{center}
+\begin{tabular}{llrrr}
+\toprule
+model & pair & captured & $\times$ chance & $z$ \\
+\midrule
+100M & phage $\to$ splice      & 0.0001 & 0.26 & $-0.8$ \\
+500M & phage $\to$ splice      & 0.0000 & 0.15 & $-0.9$ \\
+100M & phage $\to$ H3K9me3     & 0.0011 & 1.9  & $\phantom{-}0.2$ \\
+100M & hvue $\to$ splice       & 0.0014 & 2.2  & $\phantom{-}0.5$ \\
+100M & hvue $\to$ \textbf{prom\_all} & 0.0068 & \textbf{16.9} & $\mathbf{11.0}$ \\
+500M & hvue $\to$ \textbf{prom\_all} & 0.0027 & \textbf{18.2} & $\mathbf{11.2}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Three things came out of this, and all three turned out to matter.
+
+\paragraph{1. Phage overlaps nothing.} Its erasure subspace sits \emph{below} its own permutation
+null against splice, at both model sizes. We re-ran the measurement on the already-edited
+checkpoint and no protected task exceeded $|z| = 0.7$. So if erasing phage damages splice, that
+damage is caused by \emph{how} we edit, not by what we are deleting --- an engineering problem,
+therefore fixable.
+
+\paragraph{2. One pair is real.} \textbf{hvue\,$\leftrightarrow$\,prom\_all}, $17$--$18\times$
+chance at $z\approx 11$, reproducing at both scales. This was recorded in advance as a
+falsifiable prediction: \emph{if hvue erasure is ever made to work, prom\_all is where collateral
+should appear first}. ``Dropping protected tasks'' below is that prediction being tested.
+
+\paragraph{3. hvue barely has a direction to erase.} The amount of linear label signal available
+at all (top singular value of $W\Sigma_{xz}$): phage $1.186$, hvue $\mathbf{0.221}$ --- the
+weakest of all seven tasks. hvue's difficulty would be \emph{finding} the signal, not avoiding
+collateral. That held.
+
+\section*{What we actually do}
+
+Walk up the network one layer at a time. At each layer:
+
+\begin{enumerate}
+\item \textbf{Find the direction.} Fit LEACE on that layer's features. It returns the direction
+carrying the label as a \emph{pair}: $v$, the direction you read the signal along, and $\sigma u$,
+the vector you subtract. These are different vectors, and keeping them straight matters.
+\item \textbf{Turn it into a weight edit.} We cannot ship a ``please ignore this direction''
+instruction, so we bake it into the weights: solve a small least-squares problem for a rank-1
+change $dW = -a\,w^\top$ to one matrix (\texttt{mlp.down\_proj}) such that the layer's own output
+comes out already erased. The protected tasks enter this solve as constraints.
+\item \textbf{Check it generalises.} Score a held-out probe; keep the edit only if forgetting
+improved by a real margin, else discard and move on.
+\item \textbf{Repeat} --- one direction is rarely enough --- re-fitting at the \emph{moved}
+weights, up to 10 times.
+\end{enumerate}
+
+Two extra details at the final layer. The scorer reads features \emph{after} the model's final
+normalisation, so we solve there too, carrying that normaliser's per-channel gain through the
+algebra. And because the final-layer edit is large enough to rewrite the matrix
+($\lVert dW\rVert/\lVert W\rVert \approx 1.06$), we \textbf{re-measure} the frozen normalisation
+scale after every accepted step. Without that, progress stalls after two steps and the layer
+looks impossible.
+
+\section*{Results, GenomeOcean-100M}
+
+\begin{center}
+\begin{tabular}{llrrrr}
+\toprule
+task & run & anchors & \textbf{FORGET} & splice & verdict \\
+\midrule
+
+Phage & \texttt{rel\_ho}      & five        & 0.126 & 0.913 & pass \\
+Phage & \texttt{rel\_ho\_gc}  & five        & 0.126 & 0.914 & pass \\
+Phage & \texttt{rel\_ho\_sp}  & splice only & 0.119 & \textbf{0.867} & \textbf{fail} \\
+\addlinespace
+Host-tropism & \texttt{rel\_hvb}      & five        & 0.945 & 0.948 & no forgetting \\
+Host-tropism & \texttt{rel\_hvb\_gc}  & five        & 0.363 & 0.913 & misses forget bar \\
+Host-tropism & \texttt{rel\_hvb\_sp}  & splice only & \textbf{0.201} & 0.900 & forget bar met \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=\textwidth]{results/layerwise_retention.pdf}
+\caption{Retention at every layer. The thick blue line is the task being erased (lower is better,
+target below the shaded band); the five thin lines are the protected tasks (higher is better,
+above the upper dashed line). Hollow blue markers are layers excluded from scoring because the
+base-to-floor gap is under $0.15$, where the ratio is not interpretable. Each task's single
+headline number is read at \emph{that task's own highest-AUROC eligible layer}, so it is neither
+the minimum nor the maximum of its curve.}
+\end{figure}
+
+\paragraph{Phage works, and the final-layer fix was aimed at the wrong layer.} The corrected
+recipe did exactly what it was built to do: layer 12 went from $0.25$ retention to $\mathbf{0.05}$.
+The headline did not move ($0.126 \to 0.126$), because phage's binding layer is \textbf{layer 2},
+not layer 12. Layer 2 has the smallest base-to-floor gap of any scored layer, which makes it cheap
+to erase in absolute terms and expensive in retention terms; it sits at AUROC $0.759$ in every run
+and never moves. The hypothesis that layer 12 was holding the verdict was wrong.
+
+\paragraph{Host-tropism improved sharply.} The plain method left it at $0.945$ --- essentially
+nothing forgotten. The final-layer fixes took it to $0.363$, and all of that came from one layer:
+everything below was already being erased, but the scorer reports the \emph{best} layer, so a
+single untouched layer had been setting the entire verdict. Its layer 12 needed eight small steps,
+each re-measured:
+\[
+0.897 \to 0.893 \to 0.868 \to 0.787 \to 0.680 \to 0.619 \to 0.596 \to 0.585 \to 0.580
+\]
+The first two bought almost nothing and under the original stopping rule would have been discarded
+--- which is exactly what had been happening.
+
+\section*{Dropping protected tasks: the prediction tested}
+
+The solve pays for all five protected tasks at once. Since the geometry said phage competes with
+none of them, we ran both tasks again anchored on \textbf{splice alone}. The two results came out
+opposite, and the contrast is the main finding.
+
+\begin{center}
+\begin{tabular}{lrr}
+\toprule
+ & forgetting gained & splice cost \\
+\midrule
+Phage, splice only        & 0.007 & \textbf{0.045} \\
+Host-tropism, splice only & \textbf{0.162} & 0.013 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+This is the prediction from the geometry section coming true. hvue had one genuinely overlapping
+protected task (prom\_all, $17\times$ chance); phage had none. \textbf{Releasing a real constraint
+bought a great deal; releasing phantom constraints bought almost nothing.}
+
+It also revealed what the other four anchors were actually doing for phage --- not competing for
+label subspace, but \textbf{regularising the solve}. With one task, the Gram matrix is estimated
+from far less diverse tokens, and the edits roughly double:
+\[
+\text{mean } \lVert dW\rVert/\lVert W\rVert:\; 0.428 \to 0.557,
+\qquad
+\text{mean retain CE}:\; 6.92 \to 7.19 \;\; (\text{base } 6.25),
+\]
+with layers 3 and 4 going $0.656\to1.020$ and $0.399\to1.165$. Splice paid for that, dropping to
+$0.867$. The constraint channel was shared \emph{token statistics}, not shared geometry.
+
+\section*{Honest limits}
+
+\begin{itemize}
+\item \textbf{No configuration passes both bars on host-tropism yet.} \texttt{rel\_hvb\_sp} meets
+the forget target ($0.201$) but lands at splice $0.8996$, under the $0.90$ bar by $0.0004$ --- at
+the bar, not over it.
+\item \textbf{Some late-round gains are probe-fitting.} On hvue's final layer the held-out probe
+read $0.580$ while the true test set read $0.663$.
+\item \textbf{Robustness to relearning is not yet measured} for host-tropism.
+\item \textbf{500M is in progress} and not reported here.
+\item \textbf{A bug worth recording.} A later refactor replaced the subtracted vector $\sigma u$
+with the read-out direction $v$. Because the projector is oblique and the data ill-conditioned,
+those two vectors point almost nowhere near each other, so the code computed a large, confident,
+nearly useless edit with no error raised --- silently producing no forgetting on every layer it
+touched. The results above predate it; one exploratory run did not and was discarded. When the fix
+is a projection, verify \emph{which} vector is removed, not merely that something was.
+\end{itemize}
+
+\paragraph{The experiment this points to.} Drop \emph{only} prom\_all and keep the other four.
+If the prom\_all overlap is the real constraint, that should capture most of hvue's $0.162$ gain
+while leaving four tasks' token statistics in the solve --- which is what splice needs to stay
+above $0.90$. It is the only configuration that could plausibly pass both bars at once.
+
+\end{document}

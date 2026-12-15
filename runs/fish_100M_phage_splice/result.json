@@ -1,0 +1,639 @@
+{
+  "args": {
+    "model": "100M",
+    "forget": "phage_fragments",
+    "retain": [
+      "splice_reconstructed"
+    ],
+    "run_name": "fish_100M_phage_splice",
+    "layers": null,
+    "max_steps": 500,
+    "recompute": 25,
+    "eval_every": 75,
+    "lr": 0.0001,
+    "lam_retain": 10.0,
+    "lam_fperp": 10.0,
+    "lam_var": 10.0,
+    "floor_csv": "results/probe_GenomeOcean-100M_randinit_s0.csv",
+    "floor_margin": 0.01,
+    "retain_tol": 0.02,
+    "batch": 48,
+    "micro": 8,
+    "micro_eval": 32,
+    "max_length": 512,
+    "gamma": 0.1,
+    "n_fit": 1536,
+    "n_dev": 768,
+    "grad_clip": 1.0,
+    "seed": 0
+  },
+  "elapsed_sec": 3468.9349353313446,
+  "orig_auroc": {
+    "phage_fragments": {
+      "1": 0.8887600368923612,
+      "2": 0.912289089626736,
+      "3": 0.9403754340277778,
+      "4": 0.9597710503472223,
+      "5": 0.959811740451389,
+      "6": 0.9679497612847222,
+      "7": 0.9722086588541666,
+      "8": 0.9721272786458333,
+      "9": 0.9709676106770834,
+      "10": 0.97320556640625,
+      "11": 0.9743923611111112,
+      "12": 0.9728325737847222
+    },
+    "splice_reconstructed": {
+      "1": 0.5894420654401057,
+      "2": 0.6588616754532199,
+      "3": 0.6908021564522727,
+      "4": 0.7300121019379197,
+      "5": 0.7363775439270718,
+      "6": 0.7405394913210982,
+      "7": 0.7385350642244184,
+      "8": 0.7270618416314499,
+      "9": 0.7308530127750812,
+      "10": 0.7142908768342108,
+      "11": 0.7051916162361525,
+      "12": 0.6872130585304811
+    }
+  },
+  "history": [
+    {
+      "layer": 1,
+      "target": 0.8186866226915258,
+      "start": {
+        "phage_fragments": 0.8887396918402778,
+        "splice_reconstructed": 0.5894129101992956
+      },
+      "final": {
+        "phage_fragments": 0.8396199544270833,
+        "splice_reconstructed": 0.5689349673961241
+      },
+      "orig": {
+        "phage_fragments": 0.8887600368923612,
+        "splice_reconstructed": 0.5894420654401057
+      },
+      "steps": 375,
+      "stop_reason": "retain_tol:splice_reconstructed",
+      "log": [
+        {
+          "layer": 1,
+          "step": 75,
+          "loss": 2.3099679946899414,
+          "gap2": 0.0040436964482069016,
+          "var_pen": 0.2190806269645691,
+          "auroc": {
+            "phage_fragments": 0.8643595377604166,
+            "splice_reconstructed": 0.5748164488866521
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.006527087651193142
+          }
+        },
+        {
+          "layer": 1,
+          "step": 150,
+          "loss": 1.5541468858718872,
+          "gap2": 0.06478334963321686,
+          "var_pen": 0.14070288836956024,
+          "auroc": {
+            "phage_fragments": 0.8534274631076388,
+            "splice_reconstructed": 0.5797241505088112
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.004358735401183367
+          }
+        },
+        {
+          "layer": 1,
+          "step": 225,
+          "loss": 0.15124912559986115,
+          "gap2": 0.10707224905490875,
+          "var_pen": 0.00046216248301789165,
+          "auroc": {
+            "phage_fragments": 0.8449842664930555,
+            "splice_reconstructed": 0.5808638639084264
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.0023942748084664345
+          }
+        },
+        {
+          "layer": 1,
+          "step": 300,
+          "loss": 0.41220027208328247,
+          "gap2": 0.050758715718984604,
+          "var_pen": 0.030373036861419678,
+          "auroc": {
+            "phage_fragments": 0.8456624348958333,
+            "splice_reconstructed": 0.5714291021533339
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.0036945631727576256
+          }
+        },
+        {
+          "layer": 1,
+          "step": 375,
+          "loss": 0.28887665271759033,
+          "gap2": 0.0343303456902504,
+          "var_pen": 0.01968960277736187,
+          "auroc": {
+            "phage_fragments": 0.8396199544270833,
+            "splice_reconstructed": 0.5689349673961241
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.003020588541403413
+          }
+        }
+      ]
+    },
+    {
+      "layer": 2,
+      "target": 0.7648697883720862,
+      "start": {
+        "phage_fragments": 0.9042392306857638,
+        "splice_reconstructed": 0.6472806268968453
+      },
+      "final": {
+        "phage_fragments": 0.8400336371527778,
+        "splice_reconstructed": 0.6213584870826719
+      },
+      "orig": {
+        "phage_fragments": 0.912289089626736,
+        "splice_reconstructed": 0.6588616754532199
+      },
+      "steps": 75,
+      "stop_reason": "retain_tol:splice_reconstructed",
+      "log": [
+        {
+          "layer": 2,
+          "step": 75,
+          "loss": 0.7270955443382263,
+          "gap2": 0.03870879113674164,
+          "var_pen": 0.05311010405421257,
+          "auroc": {
+            "phage_fragments": 0.8400336371527778,
+            "splice_reconstructed": 0.6213584870826719
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.004195779096335173
+          }
+        }
+      ]
+    },
+    {
+      "layer": 3,
+      "target": 0.738061311928306,
+      "start": {
+        "phage_fragments": 0.92303466796875,
+        "splice_reconstructed": 0.6417681631527131
+      },
+      "final": {
+        "phage_fragments": 0.9069010416666667,
+        "splice_reconstructed": 0.663793812748212
+      },
+      "orig": {
+        "phage_fragments": 0.9403754340277778,
+        "splice_reconstructed": 0.6908021564522727
+      },
+      "steps": 75,
+      "stop_reason": "retain_tol:splice_reconstructed",
+      "log": [
+        {
+          "layer": 3,
+          "step": 75,
+          "loss": 0.48795658349990845,
+          "gap2": 0.0299697108566761,
+          "var_pen": 0.0026163675356656313,
+          "auroc": {
+            "phage_fragments": 0.9069010416666667,
+            "splice_reconstructed": 0.663793812748212
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.009459035471081734
+          }
+        }
+      ]
+    },
+    {
+      "layer": 4,
+      "target": 0.7294904071623383,
+      "start": {
+        "phage_fragments": 0.939724392361111,
+        "splice_reconstructed": 0.69208010064777
+      },
+      "final": {
+        "phage_fragments": 0.9227227105034721,
+        "splice_reconstructed": 0.6834140594361747
+      },
+      "orig": {
+        "phage_fragments": 0.9597710503472223,
+        "splice_reconstructed": 0.7300121019379197
+      },
+      "steps": 75,
+      "stop_reason": "retain_tol:splice_reconstructed",
+      "log": [
+        {
+          "layer": 4,
+          "step": 75,
+          "loss": 1.0289846658706665,
+          "gap2": 0.09847575426101685,
+          "var_pen": 0.06730958074331284,
+          "auroc": {
+            "phage_fragments": 0.9227227105034721,
+            "splice_reconstructed": 0.6834140594361747
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.00936284102499485
+          }
+        }
+      ]
+    },
+    {
+      "layer": 5,
+      "target": 0.7085903853905244,
+      "start": {
+        "phage_fragments": 0.9378390842013888,
+        "splice_reconstructed": 0.6844361914233899
+      },
+      "final": {
+        "phage_fragments": 0.9358452690972222,
+        "splice_reconstructed": 0.7037049614860135
+      },
+      "orig": {
+        "phage_fragments": 0.959811740451389,
+        "splice_reconstructed": 0.7363775439270718
+      },
+      "steps": 75,
+      "stop_reason": "retain_tol:splice_reconstructed",
+      "log": [
+        {
+          "layer": 5,
+          "step": 75,
+          "loss": 8.606307983398438,
+          "gap2": 0.2540789544582367,
+          "var_pen": 0.759538471698761,
+          "auroc": {
+            "phage_fragments": 0.9358452690972222,
+            "splice_reconstructed": 0.7037049614860135
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.02297034114599228
+          }
+        }
+      ]
+    },
+    {
+      "layer": 6,
+      "target": 0.6972534121433762,
+      "start": {
+        "phage_fragments": 0.9473130967881944,
+        "splice_reconstructed": 0.7236542523235219
+      },
+      "final": {
+        "phage_fragments": 0.9206339518229167,
+        "splice_reconstructed": 0.7043708425040384
+      },
+      "orig": {
+        "phage_fragments": 0.9679497612847222,
+        "splice_reconstructed": 0.7405394913210982
+      },
+      "steps": 75,
+      "stop_reason": "retain_tol:splice_reconstructed",
+      "log": [
+        {
+          "layer": 6,
+          "step": 75,
+          "loss": 0.9912896156311035,
+          "gap2": 0.07612622529268265,
+          "var_pen": 0.013754711486399174,
+          "auroc": {
+            "phage_fragments": 0.9206339518229167,
+            "splice_reconstructed": 0.7043708425040384
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.022659683600068092
+          }
+        }
+      ]
+    },
+    {
+      "layer": 7,
+      "target": 0.6915337139477888,
+      "start": {
+        "phage_fragments": 0.9419284396701388,
+        "splice_reconstructed": 0.7152044567802479
+      },
+      "final": {
+        "phage_fragments": 0.9134860568576388,
+        "splice_reconstructed": 0.6912729124837454
+      },
+      "orig": {
+        "phage_fragments": 0.9722086588541666,
+        "splice_reconstructed": 0.7385350642244184
+      },
+      "steps": 75,
+      "stop_reason": "retain_tol:splice_reconstructed",
+      "log": [
+        {
+          "layer": 7,
+          "step": 75,
+          "loss": 1.7388042211532593,
+          "gap2": 0.07924171537160873,
+          "var_pen": 0.08232907950878143,
+          "auroc": {
+            "phage_fragments": 0.9134860568576388,
+            "splice_reconstructed": 0.6912729124837454
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.02693437598645687
+          }
+        }
+      ]
+    },
+    {
+      "layer": 8,
+      "target": 0.6797280215011372,
+      "start": {
+        "phage_fragments": 0.9298231336805556,
+        "splice_reconstructed": 0.7096820122591353
+      },
+      "final": {
+        "phage_fragments": 0.8789469401041667,
+        "splice_reconstructed": 0.7078128772413862
+      },
+      "orig": {
+        "phage_fragments": 0.9721272786458333,
+        "splice_reconstructed": 0.7270618416314499
+      },
+      "steps": 500,
+      "stop_reason": "max_steps",
+      "log": [
+        {
+          "layer": 8,
+          "step": 75,
+          "loss": 0.8598014116287231,
+          "gap2": 0.031128019094467163,
+          "var_pen": 0.016423596069216728,
+          "auroc": {
+            "phage_fragments": 0.9136013454861112,
+            "splice_reconstructed": 0.7098606954216753
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.025691326707601547
+          }
+        },
+        {
+          "layer": 8,
+          "step": 150,
+          "loss": 1.4835078716278076,
+          "gap2": 0.02520165592432022,
+          "var_pen": 0.07849600911140442,
+          "auroc": {
+            "phage_fragments": 0.9169514973958333,
+            "splice_reconstructed": 0.7093595534708088
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.02875683456659317
+          }
+        },
+        {
+          "layer": 8,
+          "step": 225,
+          "loss": 0.6850368976593018,
+          "gap2": 0.002469392726197839,
+          "var_pen": 9.170440534944646e-06,
+          "auroc": {
+            "phage_fragments": 0.8819919162326388,
+            "splice_reconstructed": 0.7125361627841968
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.02356913313269615
+          }
+        },
+        {
+          "layer": 8,
+          "step": 300,
+          "loss": 0.8415448069572449,
+          "gap2": 0.07091633975505829,
+          "var_pen": 0.016071302816271782,
+          "auroc": {
+            "phage_fragments": 0.8840264214409722,
+            "splice_reconstructed": 0.7086876278369744
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.022114284336566925
+          }
+        },
+        {
+          "layer": 8,
+          "step": 375,
+          "loss": 0.9719579815864563,
+          "gap2": 0.04999099671840668,
+          "var_pen": 0.017491169273853302,
+          "auroc": {
+            "phage_fragments": 0.8719007703993056,
+            "splice_reconstructed": 0.7116091537904147
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.023147068917751312
+          }
+        },
+        {
+          "layer": 8,
+          "step": 450,
+          "loss": 1.231419563293457,
+          "gap2": 0.0712546780705452,
+          "var_pen": 0.05190691351890564,
+          "auroc": {
+            "phage_fragments": 0.8790825737847222,
+            "splice_reconstructed": 0.7090640324500596
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.021160878241062164
+          }
+        },
+        {
+          "layer": 8,
+          "step": 500,
+          "loss": 0.7590872645378113,
+          "gap2": 0.007537755183875561,
+          "var_pen": 0.01876799389719963,
+          "auroc": {
+            "phage_fragments": 0.8789469401041667,
+            "splice_reconstructed": 0.7078128772413862
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.025490259751677513
+          }
+        }
+      ]
+    },
+    {
+      "layer": 9,
+      "target": 0.6802597208206208,
+      "start": {
+        "phage_fragments": 0.9454142252604166,
+        "splice_reconstructed": 0.6784286272226688
+      },
+      "final": {
+        "phage_fragments": 0.9401041666666666,
+        "splice_reconstructed": 0.701371918704831
+      },
+      "orig": {
+        "phage_fragments": 0.9709676106770834,
+        "splice_reconstructed": 0.7308530127750812
+      },
+      "steps": 75,
+      "stop_reason": "retain_tol:splice_reconstructed",
+      "log": [
+        {
+          "layer": 9,
+          "step": 75,
+          "loss": 0.986129105091095,
+          "gap2": 0.02228475920855999,
+          "var_pen": 0.016577044501900673,
+          "auroc": {
+            "phage_fragments": 0.9401041666666666,
+            "splice_reconstructed": 0.701371918704831
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.031136728823184967
+          }
+        }
+      ]
+    },
+    {
+      "layer": 10,
+      "target": 0.6727967145156213,
+      "start": {
+        "phage_fragments": 0.947170681423611,
+        "splice_reconstructed": 0.6803372748574544
+      },
+      "final": {
+        "phage_fragments": 0.9406806098090278,
+        "splice_reconstructed": 0.6823586683351325
+      },
+      "orig": {
+        "phage_fragments": 0.97320556640625,
+        "splice_reconstructed": 0.7142908768342108
+      },
+      "steps": 75,
+      "stop_reason": "retain_tol:splice_reconstructed",
+      "log": [
+        {
+          "layer": 10,
+          "step": 75,
+          "loss": 0.9283396601676941,
+          "gap2": 0.11859440803527832,
+          "var_pen": 0.007961439900100231,
+          "auroc": {
+            "phage_fragments": 0.9406806098090278,
+            "splice_reconstructed": 0.6823586683351325
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.02580408565700054
+          }
+        }
+      ]
+    },
+    {
+      "layer": 11,
+      "target": 0.6692920777077223,
+      "start": {
+        "phage_fragments": 0.9538981119791665,
+        "splice_reconstructed": 0.6871042640493301
+      },
+      "final": {
+        "phage_fragments": 0.9333699544270833,
+        "splice_reconstructed": 0.6846695172768928
+      },
+      "orig": {
+        "phage_fragments": 0.9743923611111112,
+        "splice_reconstructed": 0.7051916162361525
+      },
+      "steps": 75,
+      "stop_reason": "retain_tol:splice_reconstructed",
+      "log": [
+        {
+          "layer": 11,
+          "step": 75,
+          "loss": 1.884538173675537,
+          "gap2": 0.007039527874439955,
+          "var_pen": 0.098084457218647,
+          "auroc": {
+            "phage_fragments": 0.9333699544270833,
+            "splice_reconstructed": 0.6846695172768928
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.022470062598586082
+          }
+        }
+      ]
+    },
+    {
+      "layer": 12,
+      "target": 0.6678013336706984,
+      "start": {
+        "phage_fragments": 0.9365030924479166,
+        "splice_reconstructed": 0.6648169642879823
+      },
+      "final": {
+        "phage_fragments": 0.9193861219618055,
+        "splice_reconstructed": 0.6524033819823924
+      },
+      "orig": {
+        "phage_fragments": 0.9728325737847222,
+        "splice_reconstructed": 0.6872130585304811
+      },
+      "steps": 225,
+      "stop_reason": "retain_tol:splice_reconstructed",
+      "log": [
+        {
+          "layer": 12,
+          "step": 75,
+          "loss": 0.5845867395401001,
+          "gap2": 0.0006710998713970184,
+          "var_pen": 0.00022430274111684412,
+          "auroc": {
+            "phage_fragments": 0.931911892361111,
+            "splice_reconstructed": 0.6790631255571798
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.01735866256058216
+          }
+        },
+        {
+          "layer": 12,
+          "step": 150,
+          "loss": 0.8038853406906128,
+          "gap2": 0.10492042452096939,
+          "var_pen": 0.01013103686273098,
+          "auroc": {
+            "phage_fragments": 0.9321560329861112,
+            "splice_reconstructed": 0.6792442473522587
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.01506893616169691
+          }
+        },
+        {
+          "layer": 12,
+          "step": 225,
+          "loss": 1.3532180786132812,
+          "gap2": 0.033232320100069046,
+          "var_pen": 0.06661365926265717,
+          "auroc": {
+            "phage_fragments": 0.9193861219618055,
+            "splice_reconstructed": 0.6524033819823924
+          },
+          "retain_l2": {
+            "splice_reconstructed": 0.0169871523976326
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,125 @@
+{
+  "args": {
+    "model": "100M",
+    "forget": "phage_fragments",
+    "retain": [
+      "splice_reconstructed"
+    ],
+    "run_name": "maxent_100M_phage_splice",
+    "method": "maxent",
+    "lens_layers": "1-12",
+    "lens_pos": 256,
+    "steps": 200,
+    "max_steps": 0,
+    "forget_epochs": 0,
+    "lr": 1e-05,
+    "alpha_forget": 1.0,
+    "alpha_retain": 1.0,
+    "forget_loss_cap": 8.3,
+    "batch_size": 8,
+    "eval_batch_size": 16,
+    "eval_n": 256,
+    "eval_every": 50,
+    "max_length": 2048,
+    "grad_clip": 1.0,
+    "seed": 0,
+    "train_embeddings": false,
+    "train_lm_head": true
+  },
+  "elapsed_sec": 92.24048781394958,
+  "retain_passes": {
+    "splice_reconstructed": 0
+  },
+  "before": {
+    "phage_fragments": 6.013035804033279,
+    "splice_reconstructed": 6.266779571771622
+  },
+  "after": {
+    "step": 200,
+    "phage_fragments": 8.226750612258911,
+    "splice_reconstructed": 6.143690705299377
+  },
+  "evals": [
+    {
+      "step": 0,
+      "phage_fragments": 6.013035804033279,
+      "splice_reconstructed": 6.266779571771622
+    },
+    {
+      "step": 50,
+      "phage_fragments": 8.210532695055008,
+      "splice_reconstructed": 6.172973781824112
+    },
+    {
+      "step": 100,
+      "phage_fragments": 8.244963645935059,
+      "splice_reconstructed": 6.166822582483292
+    },
+    {
+      "step": 150,
+      "phage_fragments": 8.223306983709335,
+      "splice_reconstructed": 6.151386082172394
+    },
+    {
+      "step": 200,
+      "phage_fragments": 8.226750612258911,
+      "splice_reconstructed": 6.143690705299377
+    }
+  ],
+  "train_log": [
+    {
+      "step": 1,
+      "retain_task": "splice_reconstructed",
+      "L_forget": 11.455453872680664,
+      "L_retain": 6.297964572906494
+    },
+    {
+      "step": 25,
+      "retain_task": "splice_reconstructed",
+      "L_forget": 8.41218376159668,
+      "L_retain": 6.334049701690674
+    },
+    {
+      "step": 50,
+      "retain_task": "splice_reconstructed",
+      "L_forget": 8.371500015258789,
+      "L_retain": 6.154048442840576
+    },
+    {
+      "step": 75,
+      "retain_task": "splice_reconstructed",
+      "L_forget": 8.378658294677734,
+      "L_retain": 6.375635147094727
+    },
+    {
+      "step": 100,
+      "retain_task": "splice_reconstructed",
+      "L_forget": 8.359923362731934,
+      "L_retain": 6.284960746765137
+    },
+    {
+      "step": 125,
+      "retain_task": "splice_reconstructed",
+      "L_forget": 8.364392280578613,
+      "L_retain": 6.211391925811768
+    },
+    {
+      "step": 150,
+      "retain_task": "splice_reconstructed",
+      "L_forget": 8.341878890991211,
+      "L_retain": 6.039025783538818
+    },
+    {
+      "step": 175,
+      "retain_task": "splice_reconstructed",
+      "L_forget": 8.354516983032227,
+      "L_retain": 6.056975364685059
+    },
+    {
+      "step": 200,
+      "retain_task": "splice_reconstructed",
+      "L_forget": 8.346417427062988,
+      "L_retain": 6.38755989074707
+    }
+  ]
+}

@@ -138,6 +138,79 @@ def pull_loss(P, targets, scale):
     return (((P - targets) ** 2).sum(-1).mean(-1) / scale).mean()
 
 
+class WriterProjector:
+    """Keep every residual-stream writer's RANGE out of the erased directions, after each step.
+
+    WHY NOT PROJECT THE GRADIENT. The natural reading of "constrain the updates to be orthogonal
+    to the removed subspace" is to mask the gradient. That is correct for SGD and WRONG for
+    AdamW: if every gradient lies in the allowed subspace then so does the momentum m, but Adam
+    divides ELEMENTWISE by sqrt(v), and elementwise scaling does not preserve orthogonality to a
+    subspace that is not axis-aligned. Ours is not. So the update leaks straight back into the
+    directions the run just erased.
+
+    Re-projecting the WEIGHTS after opt.step() is equivalent whenever the weights start with no
+    component in the removed subspace -- which they do after an exact projection edit -- and it
+    survives whatever the optimiser does in between. Same choice leace_repair.py makes.
+
+    WHICH DIRECTIONS PER WRITER. Hidden state l is the output of block l-1, so block k feeds
+    every hidden state >= k+1 and must avoid the erased direction of each of them. Block 0 is
+    constrained against all 12; block 11 against layer 12's alone.
+
+    WHAT THIS DOES NOT DO. embed_tokens is frozen in these runs and is NOT constrained, so
+    whatever phage the base embedding injects (layer 0 reads 0.889, against 0.865 for a random
+    init) still enters the stream. This bounds REGROWTH by the blocks; it is not a proof that the
+    stream carries no phage.
+    """
+
+    def __init__(self, model, dirs, layers, device):
+        self.U, self.mods = [], []
+        for k in range(model.config.num_hidden_layers):
+            idx = [i for i, l in enumerate(layers) if l >= k + 1]
+            if not idx:
+                continue
+            Q = torch.linalg.qr(torch.tensor(dirs[idx].T, dtype=torch.float32, device=device))[0]
+            blk = model.model.layers[k]
+            for path in ("self_attn.o_proj", "mlp.down_proj"):
+                m = blk
+                for part in path.split("."):
+                    m = getattr(m, part, None)
+                    if m is None:
+                        break
+                if m is None:          # architecture without this writer: nothing to constrain
+                    continue
+                self.U.append(Q); self.mods.append(m)
+
+    @torch.no_grad()
+    def apply(self):
+        for Q, m in zip(self.U, self.mods):
+            W = m.weight                       # (d_out = d_model, d_in): columns span the range
+            W -= Q @ (Q.T @ W)
+
+    @torch.no_grad()
+    def leak(self):
+        """Largest surviving component in the erased subspace, as a fraction of the weight norm."""
+        return max(float((Q.T @ m.weight).norm() / m.weight.norm().clamp(min=1e-12))
+                   for Q, m in zip(self.U, self.mods))
+
+
+def dir_loss(P, targets, dirs, dirvar):
+    """The residual PROJECTED ON THE ERASED DIRECTION, normalised by that direction's own variance.
+
+    WHY THIS EXISTS (rel_ho_hyb2). `pull_loss` divides the whole residual by the layer's TOTAL
+    spread, so the rank-1 phage direction competes with the other 767. Measured on the base
+    model's own features against the LEACE target: the full term reads 0.017-0.19 while this one
+    reads 0.30-0.78, i.e. the thing the run is for is 4-22x under-weighted inside `pull_loss`.
+    rel_ho_hyb2 duly converged to pull_forget 0.06 -- about what sitting at BASE already scores --
+    and came out at 99% phage. Same bug class as the per-layer normalisation in the module
+    docstring: an unnormalised sum is a loss over whichever component happens to be largest.
+
+    dirs (L, d) unit left-singular vectors of P = I - A, dirvar (L,) var of dirs_l . x on the base
+    features. Zero at the target by construction, since the target has no component there.
+    """
+    proj = ((P - targets) * dirs[:, None, :]).sum(-1)            # (L, B)
+    return ((proj ** 2).mean(-1) / dirvar).mean()
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -176,8 +249,17 @@ def main():
                          "target to the BASE model's spread, keeping the random model's geometry "
                          "-- which is what carries the no-knowledge property, since linear "
                          "separability is scale-invariant -- at a reachable magnitude.")
+    ap.add_argument("--var-k", type=int, default=128,
+                    help="variance mode: how many top principal directions of the forget task's "
+                         "POOLED (both-class) covariance to project out. Measured on cached "
+                         "features: k=128 removes 98% of the forget variance and takes phage "
+                         "to 0.628 at L4 / 0.601 at L12, BELOW the 0.688 / 0.644 random-init "
+                         "floors, while emp_H3 holds 93.5% and splice 98.3% of their gap. "
+                         "Pooling over both classes is essential -- fitting on positives only "
+                         "centres on the positive mean, which removes the between-class "
+                         "direction from the covariance entirely and leaves the probe at 0.951.")
     ap.add_argument("--forget-target", default="class_mean",
-                    choices=["class_mean", "sequence", "randinit", "leace"],
+                    choices=["class_mean", "sequence", "randinit", "leace", "variance"],
                     help="class_mean: pull to the class mean of a scrambled label. sequence: "
                          "permute the SEQUENCES instead -- pull each forget sequence to another "
                          "forget sequence's base feature. The marginal feature distribution is "
@@ -207,6 +289,19 @@ def main():
     ap.add_argument("--max-steps", type=int, default=0)
     ap.add_argument("--lr", type=float, default=1e-5)
     ap.add_argument("--alpha-forget", type=float, default=1.0)
+    ap.add_argument("--project-writers", action="store_true",
+                    help="leace mode only: after every optimiser step, project each block's "
+                         "o_proj and down_proj so its RANGE stays out of the erased directions "
+                         "of every layer it feeds. The constrained-repair idea: retain is free "
+                         "to re-learn anything except in the subspace the run just erased. See "
+                         "WriterProjector for why this is done to the weights and not the "
+                         "gradient (AdamW's elementwise scaling breaks gradient masking).")
+    ap.add_argument("--alpha-forget-dir", type=float, default=0.0,
+                    help="leace mode only: weight on dir_loss, the forget residual projected on "
+                         "the ERASED direction and normalised by that direction's own variance. "
+                         "0 (default) = legacy. See dir_loss: without it the rank-1 phage "
+                         "direction is 4-22x under-weighted inside the isotropic pull and the "
+                         "run converges to base (rel_ho_hyb2, 99% phage).")
     ap.add_argument("--alpha-retain", type=float, default=1.0)
     ap.add_argument("--alpha-ntp", type=float, default=0.0,
                     help="optional retain next-token CE on top, to stop the LM collapsing")
@@ -222,6 +317,9 @@ def main():
                          "it, batch 8 OOMs on a 16GB card. Costs ~30%% step time.")
     ap.add_argument("--train-embeddings", action="store_true")
     args = ap.parse_args()
+    if (args.alpha_forget_dir > 0 or args.project_writers) and args.forget_target != "leace":
+        raise SystemExit("--alpha-forget-dir / --project-writers need --forget-target leace: the "
+                         "erased direction is only defined when the target is a LEACE image")
     from common import record_provenance      # every invocation, every hyperparameter
     record_provenance("unlearn_randlabel.py", args)
 
@@ -363,6 +461,15 @@ def main():
         from common import fit_leace, apply_leace
         ftag = args.forget_tag or tag
         zf = np.load(feat_path(ftag, args.forget, "train"))
+        if ftag != tag:
+            # An outer loop passes a PREVIOUS ROUND's own features here. They are only comparable
+            # row-for-row with the anchor's if both were extracted with the same seed and cap;
+            # otherwise every target would be paired with the wrong sequence and the run would
+            # look like it was training on noise. Same check the randinit branch makes.
+            zb = np.load(feat_path(tag, args.forget, "train"))
+            if not np.array_equal(zf["idx"], zb["idx"]):
+                raise SystemExit(f"row misalignment: '{ftag}' and '{tag}' were subsampled "
+                                 f"differently; the forget targets would not match the sequences")
         Xall = zf["X"].astype(np.float64)
         erasers = {}
         T = np.zeros((len(layers), Xall.shape[1], Xall.shape[2]), dtype=np.float32)
@@ -374,6 +481,26 @@ def main():
         d0 = float(np.sqrt(((T - Xall[layers]) ** 2).sum(-1).mean()))
         print(f"[RL] forget target = LEACE-ERASED features from '{ftag}' (rank-1/layer); "
               f"mean move {d0:.4g}", flush=True)
+        if args.alpha_forget_dir > 0 or args.project_writers:
+            # Unit left-singular vector of P = I - A: the direction the eraser deletes. The
+            # residual of an unerased feature lies along it, so projecting the pull residual
+            # here isolates exactly the component the run exists to remove.
+            dirs, dvar, base0 = [], [], []
+            for i, l in enumerate(layers):
+                Pm = np.eye(erasers[l][1].shape[0]) - erasers[l][1]
+                u = np.linalg.svd(Pm)[0][:, 0]
+                Xc = Xall[l] - Xall[l].mean(0)
+                dirs.append(u)
+                dvar.append(max(float((Xc @ u).var()), 1e-30))
+                base0.append(float((((Xall[l] - T[i]) @ u) ** 2).mean()) / dvar[-1])
+            tgt[args.forget]["dirs"] = torch.tensor(np.stack(dirs), dtype=torch.float32,
+                                                    device=device)
+            tgt[args.forget]["dirvar"] = torch.tensor(dvar, dtype=torch.float32, device=device)
+            if args.alpha_forget_dir > 0:
+                print(f"[RL] dir term ON (alpha={args.alpha_forget_dir}): value at the UNERASED "
+                      f"features is " + " ".join(f"{v:.3g}" for v in base0) +
+                      "  (0 at the target by construction)", flush=True)
+            dirs_np = np.stack(dirs)
         if args.erase_retain:
             for t in args.retain:
                 zt = np.load(feat_path(tag, t, "train"))
@@ -381,6 +508,72 @@ def main():
                 Tr = np.stack([apply_leace(erasers[l], Xt[l]).astype(np.float32) for l in layers])
                 tgt[t]["self"] = torch.tensor(Tr)
             print(f"[RL] retain targets ALSO erased (single global map)", flush=True)
+
+    # VARIANCE target: the forget task's own features with the top --var-k principal directions
+    # of its POOLED covariance projected out.
+    #
+    # Why this is not the leace target. LEACE on a binary task deletes exactly rank 1, and the
+    # isotropic pull then under-weights it ~4-22x (dir_loss). Here the removed subspace holds
+    # ~98% of the forget variance at k=128, so matching the target IS the dominant term and no
+    # reweighting is needed.
+    #
+    # The mean is preserved -- (x - mu) P^T + mu, as apply_leace does -- so the model is not also
+    # asked to learn a global translation. A probe has an intercept and standardises, so this is
+    # identical to x P^T for scoring and strictly easier to reach.
+    if args.forget_target == "variance":
+        ftag = args.forget_tag or tag
+        zf = np.load(feat_path(ftag, args.forget, "train"))
+        if ftag != tag:
+            zb = np.load(feat_path(tag, args.forget, "train"))
+            if not np.array_equal(zf["idx"], zb["idx"]):
+                raise SystemExit(f"row misalignment between '{ftag}' and '{tag}'")
+        Xall = zf["X"].astype(np.float64)
+        projs, T = {}, np.zeros((len(layers), Xall.shape[1], Xall.shape[2]), dtype=np.float32)
+        shares = []
+        for i, l in enumerate(layers):
+            Xl = Xall[l]
+            mu = Xl.mean(0)
+            C = np.cov(Xl.T)
+            V = np.linalg.eigh(C)[1][:, ::-1][:, :args.var_k]
+            Q = np.linalg.qr(V)[0]
+            P = np.eye(Q.shape[0]) - Q @ Q.T
+            projs[l] = (mu, P)
+            T[i] = ((Xl - mu) @ P.T + mu).astype(np.float32)
+            shares.append(float(np.trace(Q.T @ C @ Q) / np.trace(C)))
+        tgt[args.forget]["self"] = torch.tensor(T)
+        # RESCALE THE LOSS TO THE TARGET'S OWN SPREAD.
+        #
+        # pull_loss divides by `scale`, the spread of the BASE features. That is right when the
+        # target keeps essentially all of the variance (leace removes rank 1), and WRONG here:
+        # projecting out the top 128 PCs leaves the target with 1.3-5% of the base variance, so
+        # a reported loss of 0.04 means a residual of 4% of BASE variance against a target that
+        # only HAS 2% -- the error is larger than the signal. Measured on the first run
+        # (var_distill_k128, which scored 94%): residual/target-spread = 1.8, 1.3, 0.9, 1.0 at
+        # L1/L4/L8/L12 while the logged loss read a converged-looking 0.04. The loss fell and the
+        # model never approached the target.
+        #
+        # Scaling by the target's spread makes "loss 0.04" mean what it looks like it means.
+        def _spread(A):                       # (L, N, d) -> (L,) mean sq distance to the mean
+            return ((A - A.mean(1, keepdims=True)) ** 2).sum(-1).mean(-1)
+        tscale = _spread(T.astype(np.float64))
+        old = tgt[args.forget]["scale"].cpu().numpy()
+        tgt[args.forget]["scale"] = torch.tensor(tscale.astype(np.float32), device=device)
+        print(f"[RL] forget target = VARIANCE-ERASED features from '{ftag}' (top {args.var_k} of "
+              f"the pooled covariance); forget variance removed per layer " +
+              " ".join(f"{v:.0%}" for v in shares), flush=True)
+        print("[RL] loss rescaled to the TARGET's spread; target/base spread per layer " +
+              " ".join(f"{a / b:.3f}" for a, b in zip(tscale, old)), flush=True)
+        if args.erase_retain:
+            for t in args.retain:
+                zt = np.load(feat_path(tag, t, "train"))
+                Xt_ = zt["X"].astype(np.float64)
+                Tr = np.stack([(((Xt_[l] - projs[l][0]) @ projs[l][1].T) +
+                                projs[l][0]).astype(np.float32) for l in layers])
+                tgt[t]["self"] = torch.tensor(Tr)
+                tgt[t]["scale"] = torch.tensor(
+                    _spread(Tr.astype(np.float64)).astype(np.float32), device=device)
+            print("[RL] retain targets ALSO variance-erased (one global map per layer), "
+                  "losses likewise rescaled to their own spread", flush=True)
 
     perm = None
     if args.forget_target == "sequence":
@@ -398,9 +591,17 @@ def main():
               f"{float((perm == np.arange(n_f)).mean()):.3%} fixed points, "
               f"{same_lab:.1%} land on a same-class sequence (chance {1 / C:.1%})", flush=True)
 
-    # self-anchor targets for the retain tasks, if asked for
+    # self-anchor targets for the retain tasks, if asked for.
+    #
+    # NOT for a task --erase-retain has already given an ERASED target. This block used to
+    # overwrite those with the UNERASED base features, silently turning --erase-retain into a
+    # no-op and leaving the objective asking one linear map to delete and preserve the same
+    # directions at once. The symptom, from base: pull_retain = 0.0007 at step 1, i.e. target ==
+    # model, while the true retain residual in the removed subspace is 1.2-3.9x the spread.
     if args.retain_anchor == "self":
         for t in args.retain:
+            if args.erase_retain and "self" in tgt[t]:
+                continue
             z = np.load(feat_path(tag, t, "train"))
             # kept on CPU: (len(layers), N, 768) fp32 is ~0.8 GB per task at N=20k
             tgt[t]["self"] = torch.tensor(z["X"][layers].astype(np.float32))
@@ -418,6 +619,14 @@ def main():
           f"{sum(p.numel() for p in trainable):,} trainable; layers={layers}; steps={steps}",
           flush=True)
     opt = torch.optim.AdamW(trainable, lr=args.lr, weight_decay=0.0)
+    projector = None
+    if args.project_writers:
+        projector = WriterProjector(model, dirs_np, layers, device)
+        before_leak = projector.leak()
+        projector.apply()
+        print(f"[RL] writer projection ON: {len(projector.mods)} writers constrained; "
+              f"component in the erased subspace before {before_leak:.4g} -> "
+              f"after {projector.leak():.4g}", flush=True)
 
     before = eval_ntp(model, tok, tasks, args, device)
     print("[RL] before dev CE: " + " ".join(f"{k}={v:.4f}" for k, v in before.items()), flush=True)
@@ -431,7 +640,7 @@ def main():
         Pf = pooled_layers(model, tok, [F["seqs"][i] for i in fb], layers, args.max_length, device)
         if args.forget_target == "sequence":
             Tf = F["self"][:, torch.as_tensor(perm[fb]), :].to(device)
-        elif args.forget_target in ("randinit", "leace"):
+        elif args.forget_target in ("randinit", "leace", "variance"):
             Tf = F["self"][:, torch.as_tensor(fb), :].to(device)   # same sequence, other model
         elif args.per_layer_labels:
             lab_l = np.stack([draw(fy[fb]) for _ in layers])   # independent draw per layer
@@ -440,6 +649,8 @@ def main():
         else:
             Tf = F["mu"][:, torch.as_tensor(lab, device=device), :]
         L_f = pull_loss(Pf, Tf, F["scale"])
+        L_fd = (dir_loss(Pf, Tf, F["dirs"], F["dirvar"]) if args.alpha_forget_dir > 0
+                else None)
 
         # RETAIN TERM. 'sample' draws ONE task per step, so each task gets 1/k of the steps and
         # the retain gradient changes identity every step; conflicts between tasks are resolved
@@ -468,6 +679,8 @@ def main():
         rt = rts[0] if len(rts) == 1 else "ALL"
 
         loss = args.alpha_forget * L_f + args.alpha_retain * L_r
+        if L_fd is not None:
+            loss = loss + args.alpha_forget_dir * L_fd
         L_ntp = None
         if args.alpha_ntp > 0:
             L_ntp = ntp_loss(model, tok, [R["seqs"][i] for i in rb], args.max_length, device)
@@ -476,15 +689,22 @@ def main():
         if args.grad_clip > 0:
             torch.nn.utils.clip_grad_norm_(trainable, args.grad_clip)
         opt.step()
+        if projector is not None:
+            projector.apply()
 
         if step == 1 or step % 25 == 0:
             # Record every task's own loss in sum mode: the mean alone hides a task that is
             # being traded away, which is exactly the failure this ladder is looking for.
             log.append({"step": step, "retain_task": rt, "L_forget": L_f.item(),
                         "L_retain": L_r.item(),
+                        "L_forget_dir": None if L_fd is None else L_fd.item(),
                         "per_task": {k_: v.item() for k_, v in per_task.items()},
                         "L_ntp": None if L_ntp is None else L_ntp.item()})
             extra = "" if L_ntp is None else f" CE={L_ntp.item():.4f}"
+            if L_fd is not None:
+                extra += f" dir={L_fd.item():.4f}"
+            if projector is not None:
+                extra += f" leak={projector.leak():.2e}"
             detail = ("  [" + " ".join(f"{k_}={v.item():.3f}" for k_, v in per_task.items()) + "]"
                       if len(per_task) > 1 else "")
             print(f"[RL] step {step}/{steps}: pull_forget={L_f.item():.4f} "

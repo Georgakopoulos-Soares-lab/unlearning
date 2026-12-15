@@ -284,8 +284,13 @@ def main():
 
     _, student = load_model(args.model, False, args.seed, device, args.teacher)
     touched, total = shrink_and_perturb(student, tstate, args.alpha, args.seed)
-    print(f"[undo] alpha={args.alpha} perturbed {touched:,}/{total:,} params "
-          f"({touched / total:.1%}; embeddings and lm_head copied intact)", flush=True)
+    # At alpha=1.0 the formula is theta = 1.0*teacher + 0*eps, i.e. an exact copy: the tensors
+    # are rewritten but nothing changes. Say so, rather than reporting 94.7% "perturbed" for a
+    # run whose whole point is that it is the no-noise control.
+    noised = "NO-OP (exact copy of the teacher)" if args.alpha >= 1.0 else \
+        f"{touched:,}/{total:,} tensors' params ({touched / total:.1%})"
+    print(f"[undo] alpha={args.alpha} shrink-and-perturb: {noised}; "
+          f"embeddings and lm_head copied intact", flush=True)
 
     # per-layer scale for the hidden anchor, from the teacher
     scale = None

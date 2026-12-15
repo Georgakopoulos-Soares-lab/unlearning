@@ -121,6 +121,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--models", nargs="+", default=["100M", "500M"])
+    ap.add_argument("--tags", nargs="+", default=None,
+                    help="feature-cache tags to measure instead of the base/random-init pair, "
+                         "e.g. rel_ho. Lets the alignment be re-measured on an EDITED checkpoint: "
+                         "the published table is base-model only, which predicts the first layer's "
+                         "collateral, not what the geometry looks like after the ladder has run.")
     ap.add_argument("--forget", nargs="+", default=["phage_fragments", "hvue_host_tropism"])
     ap.add_argument("--retain", nargs="+", default=RETAIN_TASKS)
     ap.add_argument("--n", type=int, default=10000, help="stratified rows per task")
@@ -139,9 +144,12 @@ def main():
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     rows, t0 = [], time.time()
 
-    for size in args.models:
-        for pretrained in (True, False):
-            tag = model_tag(size) if pretrained else model_tag(size, True, args.seed)
+    combos = ([(args.models[0], t, None) for t in args.tags] if args.tags
+              else [(sz, None, pt) for sz in args.models for pt in (True, False)])
+    for size, tag_override, pretrained in combos:
+        if True:
+            tag = tag_override or (model_tag(size) if pretrained
+                                   else model_tag(size, True, args.seed))
             tasks = list(dict.fromkeys(args.forget + args.retain))
             data, layers = {}, None
             for t in tasks:
@@ -209,6 +217,8 @@ def main():
     sub = df[df.layer >= 1]
     piv = sub.pivot_table(index=["model", "forget", "retain"], columns="pretrained",
                           values="captured_leace", aggfunc="mean")
+    if piv.shape[1] != 2:   # --tags runs have no randinit/pretrained pair to pivot
+        print(piv); return
     piv.columns = ["randinit", "pretrained"]
     piv["delta"] = piv["pretrained"] - piv["randinit"]
     nullpiv = sub[sub.pretrained].pivot_table(index=["model", "forget", "retain"],

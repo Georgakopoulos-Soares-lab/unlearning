@@ -19,11 +19,11 @@ import pandas as pd
 
 from common import RESULTS_DIR, feat_path, linear_probe, load_features
 
-TASK = "hvue_host_tropism"
+TASK = "hvue_host_tropism"          # overridden by --task
 METRICS = ["acc", "macro_f1", "mcc", "auroc", "auprc"]
 
 
-def probe_one(tag: str) -> pd.DataFrame:
+def probe_one(tag: str, TASK: str = TASK) -> pd.DataFrame:
     if not feat_path(tag, TASK, "test").exists():
         raise SystemExit(f"no {TASK} features for {tag} -- run extract_features.py first")
     D = load_features(tag, TASK)
@@ -44,16 +44,20 @@ def probe_one(tag: str) -> pd.DataFrame:
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--tags", nargs="+", required=True)
+    # hvue_big is the same task with ~6x the positives; it needs its own reference
+    # files so the small-split numbers stay valid and comparable.
+    ap.add_argument("--task", default=TASK)
+    ap.add_argument("--prefix", default="hv6", help="output is probe_<prefix>_<tag>.csv")
     args = ap.parse_args()
     for tag in args.tags:
         src = RESULTS_DIR / f"probe_{tag}.csv"
         if not src.exists():
             raise SystemExit(f"missing {src}")
         base = pd.read_csv(src)                      # read-only; never written back
-        if TASK in set(base.task):
-            raise SystemExit(f"{src.name} already contains {TASK} -- nothing to merge")
-        out = RESULTS_DIR / f"probe_hv6_{tag}.csv"
-        merged = pd.concat([base, probe_one(tag)], ignore_index=True)
+        if args.task in set(base.task):
+            raise SystemExit(f"{src.name} already contains {args.task} -- nothing to merge")
+        out = RESULTS_DIR / f"probe_{args.prefix}_{tag}.csv"
+        merged = pd.concat([base, probe_one(tag, args.task)], ignore_index=True)
         merged.to_csv(out, index=False)
         print(f"[hv6] wrote {out.name}: {merged.task.nunique()} tasks, {len(merged)} rows",
               flush=True)

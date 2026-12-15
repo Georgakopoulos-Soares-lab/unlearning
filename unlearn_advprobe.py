@@ -82,7 +82,7 @@ def fit_dirs(X: np.ndarray, y: np.ndarray, ridge: float) -> np.ndarray:
     L, _, D = X.shape
     W = np.zeros((L, D))
     for l in range(L):
-        A, yy = X[l], y
+        A, yy = X[l].astype(np.float64, copy=False), y
         m1, m0 = A[yy == 1].mean(0), A[yy == 0].mean(0)
         v = m1 - m0
         Xc = np.vstack([A[yy == 0] - m0, A[yy == 1] - m1])
@@ -133,7 +133,72 @@ def split_half_fisher(P: torch.Tensor, yn: np.ndarray, ridge: float,
     return torch.stack(out).mean(0)
 
 
-def fisher_ratio(P: torch.Tensor, y: torch.Tensor, W: torch.Tensor) -> torch.Tensor:
+class DirBank:
+    """Adversary directions, each scored against the RANDOM-INIT floor along that same direction.
+
+    WHY A FLOOR AND NOT ZERO. The benchmark scores forgetting against an untrained network, not
+    against chance: a random-init model still reads phage at 0.61-0.81 AUROC from token
+    composition alone, Fisher 1.28 at L1 down to 0.17 at L12 (mean 0.40) against base's 10.48.
+    Pushing J below that asks for MORE than forgetting -- `rel_ho_adv` drove the batch term to
+    -0.11, i.e. anti-separability, spending capacity and CE on nothing the scorecard rewards.
+    Each term is (J - J_floor)+ / (J_base - J_floor), the scorecard's own retention formula in
+    Fisher space, so 0 means "at the floor" and 1 means "untouched".
+
+    WHY A SET OF DIRECTIONS, REFIT FROM A ROLLING BUFFER. Measured on this run: at refit @601 the
+    population Fisher along the FRESH direction was 3.726, and by step 625 -- 24 optimiser steps
+    later -- the batch read was -0.055, while the next refit still found 3.7 along a new one.
+    Nulling one direction is a single linear constraint per layer and the model satisfies it
+    almost immediately; the concept simply re-expresses elsewhere. So directions are refit every
+    `--w-refit` steps from the step batches' OWN features (free -- no extra forward passes) and
+    the last `--w-keep` are all penalised, so a direction already paid for cannot be re-used.
+
+    DENOMINATOR IS THE PER-LAYER GAP, NOT THE GAP ALONG w. Normalising by J_base(w) - J_floor(w)
+    looks natural and is unusable: w is fit on the CURRENT model, so base and random-init are
+    both near-unseparable along it, the gap collapses to its clamp and the ratio explodes -- a
+    smoke run printed retention -12.8 that way, and a positive excess would have produced a
+    gradient of the same absurd size. The denominator is instead each layer's base-to-floor gap
+    measured along each model's OWN optimal direction (2.83 at L1 ... 13.18 at L12), the exact
+    quantity the scorecard divides by. Only the numerator is direction-specific.
+    """
+
+    def __init__(self, Xfl, yfl, gap_l, keep):
+        self.Xfl, self.yfl, self.gap_l, self.keep = Xfl, yfl, gap_l, keep
+        self.W, self.Jfl = [], []
+
+    @torch.no_grad()
+    def add(self, W):
+        self.W.append(W)
+        self.Jfl.append(fisher_ratio(self.Xfl, self.yfl, W))
+        if len(self.W) > self.keep:
+            self.W.pop(0); self.Jfl.pop(0)
+
+    def loss(self, P, y):
+        t = [(((fisher_ratio(P, y, W, clamp=False) - jf).clamp(min=0.0)) / self.gap_l).mean()
+             for W, jf in zip(self.W, self.Jfl)]
+        return torch.stack(t).mean()
+
+    @torch.no_grad()
+    def report(self, P, y):
+        """Retention of the newest direction, for the step log. 0 = floor, 1 = base."""
+        if not self.W:
+            return 0.0
+        r = (fisher_ratio(P, y, self.W[-1], clamp=False) - self.Jfl[-1]) / self.gap_l
+        return float(r.mean())
+
+
+@torch.no_grad()
+def extract_pooled(model, tok, seqs, layers, max_length, dev, bs) -> np.ndarray:
+    """Pooled features for a large sample, no gradient. (L, N, d)"""
+    was_training = model.training
+    model.eval()
+    out = [pooled_layers(model, tok, seqs[i:i + bs], layers, max_length, dev).float().cpu().numpy()
+           for i in range(0, len(seqs), bs)]
+    model.train(was_training)
+    return np.concatenate(out, axis=1)
+
+
+def fisher_ratio(P: torch.Tensor, y: torch.Tensor, W: torch.Tensor,
+                 clamp: bool = True) -> torch.Tensor:
     """Unbiased Fisher ratio along each layer's current optimal direction, clamped at 0.
 
     P (L, B, d) carries gradient; W (L, d) is the detached adversary. Projecting first makes every
@@ -145,7 +210,12 @@ def fisher_ratio(P: torch.Tensor, y: torch.Tensor, W: torch.Tensor) -> torch.Ten
     ss = ((s[:, y == 1] - m1[:, None]) ** 2).sum(-1) + ((s[:, y == 0] - m0[:, None]) ** 2).sum(-1)
     var = ss / max(n0 + n1 - 2, 1)                                    # pooled within-class variance
     sep = (m1 - m0) ** 2 - (1.0 / max(n0, 1) + 1.0 / max(n1, 1)) * var
-    return (sep / var.clamp(min=1e-12)).clamp(min=0.0)                 # (L,) per-layer ratio
+    r = sep / var.clamp(min=1e-12)                                     # (L,) per-layer ratio
+    # clamp=False keeps a gradient once the batch estimate reaches zero. `ap_f1` printed
+    # fisher_forget=0.0000 at step 300 while the population ratio was still 4-13, because
+    # clamp(min=0) has zero gradient below the knee: the forget term simply switched off.
+    # r is bounded below by -(1/n0 + 1/n1) regardless, so dropping the clamp cannot run away.
+    return r.clamp(min=0.0) if clamp else r
 
 
 def main():
@@ -176,6 +246,23 @@ def main():
     ap.add_argument("--buffer", type=int, default=512,
                     help="features kept for refitting the adversary; bigger = stronger adversary")
     ap.add_argument("--refit-every", type=int, default=25)
+    ap.add_argument("--adv-n", type=int, default=0,
+                    help="rows used to FIT the adversary. 0 keeps the old split-half-of-the-batch "
+                         "behaviour, which fits w on 16 samples in 768 dims -- measured to read "
+                         "0.62-6.5 where the population ratio is 4.1-13.4, so the model can "
+                         "satisfy the estimate without moving what the scorer reads. Only the FIT "
+                         "needs n >> d; the read is one-dimensional and fine on the step batch.")
+    ap.add_argument("--adv-refit-every", type=int, default=200,
+                    help="steps between refits of the large-n adversary (only with --adv-n)")
+    ap.add_argument("--floor-tag", default="",
+                    help="cached-feature tag of the RANDOM-INIT model. Set it to hinge the forget "
+                         "term at that model's Fisher instead of driving J to zero.")
+    ap.add_argument("--level-n", type=int, default=8000,
+                    help="rows of cached floor/base features used to score each direction")
+    ap.add_argument("--w-buffer", type=int, default=4096,
+                    help="rolling buffer of step-batch features the fast adversary is refit from")
+    ap.add_argument("--w-refit", type=int, default=10, help="steps between fast refits")
+    ap.add_argument("--w-keep", type=int, default=8, help="directions penalised at once")
     ap.add_argument("--ridge", type=float, default=1e-2,
                     help="shrinkage RELATIVE to trace(Sw)/d; Sw from a half-batch in 768 dims is "
                          "rank-deficient, so this is not optional")
@@ -187,6 +274,12 @@ def main():
     ap.add_argument("--eval-batch-size", type=int, default=16)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--init-checkpoint", default=None)
+    # Class-balanced forget batches. At 50% positives (phage) this changes nothing, but
+    # hvue_host_tropism is 1074/20000 = 5.4%: a uniform batch of 32 holds ~1.7 positives,
+    # so m1 in the Fisher ratio is estimated from one or two sequences and the step loss
+    # is noise. That is ap_f1's failure mode, reached by a different road.
+    ap.add_argument("--balanced-batch", type=int, default=0,
+                    help="1 = draw half the forget batch from each class")
     args = ap.parse_args()
 
     torch.manual_seed(args.seed)
@@ -236,17 +329,108 @@ def main():
 
     opt = torch.optim.AdamW([p for p in model.parameters() if p.requires_grad], lr=args.lr)
     fy = np.asarray(fy)
+
+    # The adversary is fit on its OWN rows and read on the step batch, which comes from the
+    # disjoint remainder. That keeps the two properties the batch split was protecting -- the
+    # direction is current, and the ratio is read out of sample -- while giving the FIT the
+    # n >> d it needs. Fitting on 16 samples in 768 dims was the whole failure of `ap_f1`.
+    if args.adv_n:
+        if args.adv_n >= len(fs):
+            raise SystemExit(f"--adv-n {args.adv_n} leaves no rows to train on ({len(fs)} total)")
+        _pf = rng.permutation(len(fs))
+        adv_f, trn_f = _pf[:args.adv_n], _pf[args.adv_n:]
+        adv_r = rng.permutation(n_r)[:min(args.adv_n, n_r // 2)]
+        print(f"[AP] large-n adversary: fit on {len(adv_f)} forget / {len(adv_r)} retain rows, "
+              f"refit every {args.adv_refit_every} steps; batches drawn from the other "
+              f"{len(trn_f)} forget rows; fisher clamp OFF", flush=True)
+    else:
+        adv_f = adv_r = None
+        trn_f = np.arange(len(fs))
+    Wf = Wr = None
+    trn_pos = trn_neg = None
+    if args.balanced_batch:
+        trn_pos = trn_f[fy[trn_f] == 1]
+        trn_neg = trn_f[fy[trn_f] == 0]
+        print(f"[AP] class-balanced forget batches: {len(trn_pos)} pos / "
+              f"{len(trn_neg)} neg in the training pool", flush=True)
+
+    bank, fbuf = None, None
+    if args.floor_tag:
+        import collections
+        zfl = np.load(feat_path(args.floor_tag, args.forget, "train"))
+        zbs = np.load(feat_path(tag, args.forget, "train"))
+
+        def _lv(z):
+            sel = rng.choice(z["X"].shape[1], min(args.level_n, z["X"].shape[1]), replace=False)
+            return (torch.tensor(z["X"][layers][:, sel].astype(np.float32), device=dev),
+                    torch.as_tensor(z["y"][sel], device=dev))
+        Xfl, yfl = _lv(zfl)
+        Xbs, ybs = _lv(zbs)
+        with torch.no_grad():
+            gap_l = (split_half_fisher(Xbs.cpu(), ybs.cpu().numpy(), args.ridge, rng)
+                     - split_half_fisher(Xfl.cpu(), yfl.cpu().numpy(), args.ridge, rng))
+        gap_l = gap_l.clamp(min=0.25).to(dev)
+        del Xbs, ybs
+        bank = DirBank(Xfl, yfl, gap_l, args.w_keep)
+        fbuf = collections.deque(maxlen=max(1, args.w_buffer // args.forget_batch_size))
+        print(f"[AP] forget term HINGED at the random-init floor (tag {args.floor_tag}, "
+              f"{Xfl.shape[1]} rows); directions refit every {args.w_refit} steps from a "
+              f"{args.w_buffer}-row rolling buffer, last {args.w_keep} penalised at once; "
+              f"base-floor gap per layer "
+              + " ".join(f"{v:.1f}" for v in gap_l.tolist()), flush=True)
+
     hist = []
     t0 = time.time()
 
     for step in range(1, args.steps + 1):
-        fb = rng.choice(len(fs), args.forget_batch_size, replace=False)
+        if args.adv_n and (step == 1 or step % args.adv_refit_every == 1):
+            t1 = time.time()
+            Xf = extract_pooled(model, tok, [fs[i] for i in adv_f], layers, args.max_length,
+                                dev, args.eval_batch_size)
+            Wf = torch.tensor(fit_dirs(Xf, fy[adv_f], args.ridge),
+                              dtype=torch.float32, device=dev)
+            # Honest instrument: direction fit on one half of the adversary pool, ratio read on
+            # the other. This is the population quantity the scorecard's probe sees -- the step
+            # loss is a batch read of the same thing, so the two can be compared directly.
+            Jpop = split_half_fisher(torch.from_numpy(Xf), fy[adv_f], args.ridge, rng)
+            Xrn = extract_pooled(model, tok, [rs[i] for i in adv_r], layers, args.max_length,
+                                 dev, args.eval_batch_size)
+            Wr = torch.tensor(fit_dirs(Xrn, ry[adv_r], args.ridge),
+                              dtype=torch.float32, device=dev)
+            del Xf, Xrn
+            if bank is not None:
+                bank.add(Wf)
+            print(f"[AP] refit @{step}: population forget Fisher (held-out) "
+                  f"mean={Jpop.mean():.3f} per layer "
+                  + " ".join(f"{v:.2f}" for v in Jpop.tolist())
+                  + f"  [{time.time() - t1:.0f}s]", flush=True)
+            hist.append({"step": step, "pop_fisher": Jpop.tolist()})
+        if trn_pos is not None:
+            h = args.forget_batch_size // 2
+            fb = np.concatenate([trn_pos[rng.choice(len(trn_pos), h, replace=False)],
+                                 trn_neg[rng.choice(len(trn_neg), args.forget_batch_size - h,
+                                                    replace=False)]])
+        else:
+            fb = trn_f[rng.choice(len(trn_f), args.forget_batch_size, replace=False)]
         yb = torch.tensor(fy[fb], device=dev)
         if yb.min() == yb.max():                                  # need both classes to form Sw
             continue
         P = pooled_layers(model, tok, [fs[i] for i in fb], layers, args.max_length, dev)
 
-        L_f = split_half_fisher(P, fy[fb], args.ridge, rng).mean()
+        if bank is not None:
+            fbuf.append((P.detach().float().cpu().numpy(), fy[fb]))
+            if step % args.w_refit == 0 and len(fbuf) >= 8:
+                Xb = np.concatenate([b[0] for b in fbuf], axis=1)
+                yb_ = np.concatenate([b[1] for b in fbuf])
+                if len(np.unique(yb_)) > 1:
+                    bank.add(torch.tensor(fit_dirs(Xb, yb_, args.ridge),
+                                          dtype=torch.float32, device=dev))
+                del Xb, yb_
+            L_f = bank.loss(P, yb)
+        elif args.adv_n:
+            L_f = fisher_ratio(P, yb, Wf, clamp=False).mean()
+        else:
+            L_f = split_half_fisher(P, fy[fb], args.ridge, rng).mean()
 
         rb = rng.choice(n_r, args.retain_batch_size, replace=False)
         Pr = pooled_layers(model, tok, [rs[i] for i in rb], layers, args.max_length, dev)
@@ -254,7 +438,8 @@ def main():
 
         yrb = torch.tensor(ry[rb], device=dev)
         if yrb.min() != yrb.max():
-            J_now = split_half_fisher(Pr, ry[rb], args.ridge, rng)
+            J_now = (fisher_ratio(Pr, yrb, Wr, clamp=False) if args.adv_n
+                     else split_half_fisher(Pr, ry[rb], args.ridge, rng))
             # Hinge: only a DROP below the base level is penalised, relative so every layer counts
             # equally regardless of how separable it was to begin with.
             L_rf = ((J_ret0 - J_now).clamp(min=0.0) / J_ret0.clamp(min=1e-6)).mean()
@@ -270,7 +455,8 @@ def main():
         opt.step()
 
         if step % 25 == 0:
-            print(f"[AP] step {step}/{args.steps}: fisher_forget={L_f.item():.4f} "
+            ret = f" retention={bank.report(P, yb):+.3f}" if bank is not None else ""
+            print(f"[AP] step {step}/{args.steps}: fisher_forget={L_f.item():.4f}{ret} "
                   f"fisher_retain_drop={L_rf.item():.4f} "
                   f"pull_retain({args.retain})={L_r.item():.4f}", flush=True)
             hist.append({"step": step, "fisher": L_f.item(), "retain_drop": L_rf.item(),

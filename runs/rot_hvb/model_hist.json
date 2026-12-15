@@ -1,0 +1,85 @@
+{
+  "args": {
+    "checkpoint": "runs/rel_hvb_n30/model",
+    "base_tag": "GenomeOcean-100M",
+    "floor_csv": "results/probe_hvb_GenomeOcean-100M_randinit_s0.csv",
+    "forget": "hvue_big",
+    "retain": "emp_H3",
+    "sigmas": "0.05,0.1,0.2,0.4,0.8,1.6",
+    "ntr": 4000,
+    "nev": 1500,
+    "repair_steps": 600,
+    "lr": 1e-05,
+    "batch": 8,
+    "alpha_forget": 1.0,
+    "max_length": 2048,
+    "eval_batch_size": 16,
+    "seed": 0,
+    "out": "runs/rot_hvb/model"
+  },
+  "floor": 0.5637224550719727,
+  "hist": [
+    {
+      "sigma": 0.0,
+      "forget_dev": 0.8604022682970051,
+      "forget_test": 0.7676389667627231,
+      "retain_dev": 0.9223114967771886,
+      "ce": 6.336295984572486
+    },
+    {
+      "sigma": 0.05,
+      "forget_dev": 0.859725070251386,
+      "forget_test": 0.7676128880833475,
+      "retain_dev": 0.9220936668630707,
+      "ce": 6.337166899676696,
+      "cosW": 0.9987523074115505
+    },
+    {
+      "sigma": 0.1,
+      "forget_dev": 0.8589529379003064,
+      "forget_test": 0.7675476913849083,
+      "retain_dev": 0.9221043798096666,
+      "ce": 6.338865105073282,
+      "cosW": 0.9950369409576121
+    },
+    {
+      "sigma": 0.2,
+      "forget_dev": 0.8582694109009898,
+      "forget_test": 0.7672217078927123,
+      "retain_dev": 0.9219115467709392,
+      "ce": 6.3451474222689015,
+      "cosW": 0.9805787660485765
+    },
+    {
+      "sigma": 0.4,
+      "forget_dev": 0.8565605934026985,
+      "forget_test": 0.7642356991041974,
+      "retain_dev": 0.9216169407395502,
+      "ce": 6.3678882805628225,
+      "cosW": 0.9284637170672776
+    },
+    {
+      "sigma": 0.8,
+      "forget_dev": 0.8556239082554873,
+      "forget_test": 0.7624753882463392,
+      "retain_dev": 0.9211937793490101,
+      "ce": 6.442389340490368,
+      "cosW": 0.780807054550067
+    },
+    {
+      "sigma": 1.6,
+      "forget_dev": 0.8518518518518519,
+      "forget_test": 0.7595936941753269,
+      "retain_dev": 0.921500883818094,
+      "ce": 6.6241486370996885,
+      "cosW": 0.5298444571834298
+    },
+    {
+      "stage": "repaired",
+      "forget_dev": 0.8530923267765373,
+      "forget_test": 0.7561904265168012,
+      "retain_dev": 0.9213830414055385,
+      "ce": 6.5939405314379895
+    }
+  ]
+}
