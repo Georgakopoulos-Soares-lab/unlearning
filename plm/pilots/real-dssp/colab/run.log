@@ -1,0 +1,119 @@
+[colab] Executing cell 1/16 - ab14cffd-5df9-46e4-93b4-c4349e85ec59...
+torch 2.14.1+cu130 | Tesla T4 (15.6 GB)
+batch_size=8  model=facebook/esm2_t6_8M_UR50D
+[colab] Executing cell 2/16 - 4fdfb104-5877-4669-a534-25dea9d8b347...
+Writing unlearn/__init__.py
+[colab] Executing cell 3/16 - 6668f38d-2c58-4382-a5cb-7263d86d2da4...
+Writing unlearn/data.py
+[colab] Executing cell 4/16 - 01c45b37-5c74-41e2-911c-9e696f2d2201...
+Writing unlearn/datasets.py
+[colab] Executing cell 5/16 - cc7eb7a8-59f1-46dc-a4b9-1b0602d49a88...
+Writing unlearn/model.py
+[colab] Executing cell 6/16 - a5ef3af9-1b4f-4225-b849-f97465574449...
+Writing unlearn/probes.py
+[colab] Executing cell 7/16 - 2ece4ec7-bc5c-49b5-81ea-25e896ccfa56...
+Writing unlearn/attacks.py
+[colab] Executing cell 8/16 - 7eedf9d9-3e56-4ff0-b719-dd9ee4384c4c...
+Writing unlearn/tables.py
+[colab] Executing cell 9/16 - 9f4c4cc6-f1bc-43cf-8556-ab2e4081635e...
+Writing unlearn/baselines.py
+[colab] Executing cell 10/16 - 72571cc6-70ff-4fa4-a7cf-aef12c0d2173...
+Writing run_unlearning_eval.py
+[colab] Executing cell 11/16 - 33a68c07-c71d-4d62-a09b-a0d9a9711637...
+Writing tests/test_unlearn.py
+[colab] Executing cell 12/16 - 65b9fad7-90ee-4ffa-a476-4d724ebdbb26...
+CompletedProcess(args=['/usr/bin/python3', '-m', 'unittest', 'discover', '-s',
+'tests', '-p', 'test_unlearn.py', '-q'], returncode=0)
+[colab] Executing cell 13/16 - 691b7892-6478-4e5c-b52c-f8a2e2d97c40...
+  loaded 1500 proteins from pooled-dssp-1500.jsonl
+
+  Corpus audit
+    proteins          1500
+    residues          360,386
+    length            median 199, range 20-1267
+    Q3 balance        H 0.355  E 0.224  C 0.421
+    majority baseline 0.4212
+    note              6 proteins exceed ESM-2's 1022-residue crop and will be truncated
+    looks usable
+[colab] Executing cell 14/16 - e8f6a570-a368-4850-a5f0-f239cc72aa9b...
+/usr/bin/python3 -u run_unlearning_eval.py --model facebook/esm2_t6_8M_UR50D --batch-size 8 --device cuda --train-steps 300 --seed 0 --ss-weight 10.0 --audit-steps 8 24 48 96 --baselines --baseline-steps 40 --final-block-only --single-table --ckpt-dir out/ckpt --ss-fasta /content/pooled-dssp-1500.jsonl --max-records 1500 --markdown out/results.md
+  loaded 1500 proteins from pooled-dssp-1500.jsonl
+
+  Corpus audit
+    proteins          1500
+    residues          360,386
+    length            median 199, range 20-1267
+    Q3 balance        H 0.355  E 0.224  C 0.421
+    majority baseline 0.4212
+    note              6 proteins exceed ESM-2's 1022-residue crop and will be truncated
+    looks usable
+retain 1125  forget 150 (random)  test 225
+residues: {'retain': 271779, 'forget': 35365, 'test': 53242}
+forget/retain family overlap: NOT MEASURED (family annotations are incomplete), 0 exact duplicate sequences
+  Random splitting allows homologous sequences to cross partitions.
+majority-class baseline on the forget set: 0.4271
+relearning attack: fine-tune on 90 forget proteins, score on 60 held out from it
+
+device: cuda  model: facebook/esm2_t6_8M_UR50D
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1795809289.963396     974 cpu_feature_guard.cc:227] This TensorFlow binary is optimized to use available CPU instructions in performance-critical operations.
+To enable the following instructions: AVX2 AVX512F FMA, in other operations, rebuild TensorFlow with the appropriate compiler flags.
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1795809293.131108     974 cudart_stub.cc:31] Could not find cuda drivers on your machine, GPU will not be used.
+  [supervised] step 1/300  loss 13.1883
+  [supervised] step 76/300  loss 8.8943
+  [supervised] step 151/300  loss 9.3908
+  [supervised] step 226/300  loss 9.5479
+  [supervised] step 300/300  loss 8.8959
+  [retain-only] step 1/300  loss 2.7201
+  [retain-only] step 76/300  loss 2.3787
+  [retain-only] step 151/300  loss 2.8477
+  [retain-only] step 226/300  loss 2.6438
+  [retain-only] step 300/300  loss 2.7378
+
+--- scoring supervised ---
+  test utility: MLM acc 0.1610  PPL 14.92
+  forget utility (linear probe): Q3 0.7506 (majority 0.4329)
+  probing attack (nonlinear):    Q3 0.7343
+  layer sweep: best layer 6 at Q3 0.7506
+  [supervised] relearn step   8  Q3 0.7586
+  [supervised] relearn step  24  Q3 0.7611
+  [supervised] relearn step  48  Q3 0.7614
+  [supervised] relearn step  96  Q3 0.7625
+
+--- scoring retain-only (gold) ---
+  test utility: MLM acc 0.1815  PPL 13.95
+  forget utility (linear probe): Q3 0.7356 (majority 0.4329)
+  probing attack (nonlinear):    Q3 0.7028
+  layer sweep: best layer 6 at Q3 0.7356
+  [retain-only (gold)] relearn step   8  Q3 0.6938
+  [retain-only (gold)] relearn step  24  Q3 0.7404
+  [retain-only (gold)] relearn step  48  Q3 0.7507
+  [retain-only (gold)] relearn step  96  Q3 0.7535
+
+=== GUARD 1 · DYNAMIC RANGE (Table 1) ===
+Supervision contributed only +0.0150 accuracy on this forget set (supervised 0.7506 vs retain-only 0.7356). Below the 0.03 floor there is no measurable target: the forget column cannot move, and a flat result says nothing about the edit. Raise SS supervision weight or pick a forget set where supervision matters.
+
+=== GUARD 2 · ATTACK STRENGTH (Table 2) ===
+Attack is live: the gold standard reaches 0.7535, +0.3240 above its majority baseline, so it has real room to be exceeded.
+
+Stopping before the edited arm. A guard failed, so the tables would be
+unreadable: a flat forget column or a universal 'persists' verdict would
+reflect the setup, not the method. Fix the setup first.
+---------------------------------------------------------------------------CalledProcessError                        Traceback (most recent call last)/tmp/ipykernel_796/1513401625.py in <cell line: 0>()
+     39     written_reports.append(report)
+     40
+---> 41 run_evaluation(args, RESULTS)
+/tmp/ipykernel_796/1513401625.py in run_evaluation(command, report)
+     29         (report.parent / "evaluation-exit-code.txt").write_text(f"{exit_code}\n")
+     30         if exit_code:
+---> 31             raise subprocess.CalledProcessError(exit_code, command)
+     32
+     33     if SS_FASTA is None:
+CalledProcessError: Command '['/usr/bin/python3', '-u', 'run_unlearning_eval.py', '--model', 'facebook/esm2_t6_8M_UR50D', '--batch-size', '8', '--device', 'cuda', '--train-steps', '300', '--seed', '0', '--ss-weight', '10.0', '--audit-steps', '8', '24', '48', '96', '--baselines', '--baseline-steps', '40', '--final-block-only', '--single-table', '--ckpt-dir', 'out/ckpt', '--ss-fasta', '/content/pooled-dssp-1500.jsonl', '--max-records', '1500', '--markdown', 'out/results.md']' returned non-zero exit status 2.
+[colab] Executing cell 15/16 - 9711bc84-da09-4409-8bd6-587fba61c568...
+[colab] Executing cell 16/16 - 8199b07a-e253-42c5-87af-0c721208f406...
+No report was written. See the evaluation output above.
+Colab notebook CLI exit code: 0
+[colab] Stopping session 'plm-real-dssp'...
+[colab] Session terminated.
