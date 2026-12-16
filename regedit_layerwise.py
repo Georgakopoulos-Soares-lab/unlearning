@@ -186,7 +186,9 @@ def main():
     record_provenance("regedit_layerwise.py", args)
     t0 = time.time()
 
-    name = MODELS[args.model]
+    # A MODELS key (100M/500M), or a local checkpoint path when redoing a single layer on an
+    # already edited model (--layers 14-14 on runs/<tag>/model).
+    name = MODELS.get(args.model, args.model)
     tok = AutoTokenizer.from_pretrained(name, trust_remote_code=True)
     tok.padding_side = "right"
     model = AutoModelForCausalLM.from_pretrained(name, dtype=torch.float32,
@@ -398,6 +400,23 @@ def main():
                 alpha = hi
                 W = W + hi * dW_r
                 trail.append(res)
+                if fnorm is not None and args.recapture_top:
+                    # The bisect above judged alpha against the frozen-RMS reconstruction, which
+                    # is stale by exactly the edit it just chose -- and then this path used to
+                    # break, so on the top block the number we reported was never checked against
+                    # a real forward pass. rel_ho5_gc L14 left here after one round claiming dev
+                    # 0.751 while the true post-norm probe read 0.902, and that one layer set the
+                    # whole 500M verdict (FORGET 0.637 against a bar of 0.25) even though layers
+                    # 3-13 were all at ~0.00 retention. Re-capture, overwrite the claim with the
+                    # measured value, and let the while header decide whether to keep going.
+                    with torch.no_grad():
+                        lin.weight.copy_(W.float())
+                    cf, cr_ = do_capture()
+                    ctr, cpr, cdv, cte, cret, Gr, HRr, H1r, nr, Gt_inv_chol = rebuild(cf, cr_)
+                    trail[-1] = auroc(W)
+                    print(f"[rel]   L{l} re-captured after bisect round {rounds}: "
+                          f"dev {trail[-1][0]:.3f} (frozen-RMS claimed {res[0]:.3f})", flush=True)
+                    continue
                 break
             W = W + dW_r
             trail.append(full)
