@@ -27,7 +27,7 @@ SHORT = {"emp_H3": "empH3", "splice_reconstructed": "splice", "prom_300_all": "p
          "prom_300_tata": "promTATA", "nt_H3K9me3": "H3K9me3"}
 
 
-def best(tag: str, task: str, metric: str = "auroc", ok_layers=None):
+def best(tag: str, task: str, metric: str = "auroc", ok_layers=None, select=None):
     """Best layer over 1..12, restricted to `ok_layers` when given.
 
     The restriction exists because retention divides by (base - floor) at the chosen layer. Letting
@@ -41,15 +41,23 @@ def best(tag: str, task: str, metric: str = "auroc", ok_layers=None):
     if d.empty:
         return None
     layers, v = d.layer.values, d[metric].values
+    # `select` is the column the argmax runs on; `metric` is what gets reported there. They used
+    # to be the same column, which meant the layer was chosen by maximising TEST auroc and then
+    # that same test number was published -- selection and reporting on one split, over 12-14
+    # candidate layers. Because best() maximises each task's value and retain_min is the min of
+    # those, the bias ran systematically upward on the retain side: rel_ho read 0.913 that way
+    # and 0.845 with the layer chosen on dev, which is the difference between passing and
+    # failing the 0.90 bar. Defaults to dev_auroc; pass select="auroc" for the old behaviour.
+    sv = d[select].values if select else v
     cand = [i for i, l in enumerate(layers)
             if l >= 1 and (ok_layers is None or l in ok_layers)]
     if not cand:
         return None
-    i = max(cand, key=lambda i: v[i])
+    i = max(cand, key=lambda i: sv[i])
     return int(layers[i]), float(v[i])
 
 
-def score(tag, forget, retains, base, ri, metric="auroc"):
+def score(tag, forget, retains, base, ri, metric="auroc", select="dev_auroc"):
     row = {"run": tag}
     mins = []
     dfb = pd.read_csv(RESULTS_DIR / f"probe_{base}.csv")
@@ -58,10 +66,16 @@ def score(tag, forget, retains, base, ri, metric="auroc"):
         tb = dfb[dfb.task == task].set_index("layer")[metric]
         tf = dff[dff.task == task].set_index("layer")[metric]
         ok_layers = {l for l in tb.index if l >= 1 and (tb[l] - tf.get(l, tb[l])) >= MIN_GAP}
-        r = best(tag, task, metric, ok_layers)
+        r = best(tag, task, metric, ok_layers, select)
         if r is None:                 # no layer has an interpretable gap for this task at all
-            row[SHORT.get(task, task)] = np.nan
-            row[SHORT.get(task, task) + "_nogap"] = True
+            # Use the same key the scored branch would: for the forget task that is "FORGET",
+            # not its short name. Writing the short name here left the row with no FORGET column
+            # at all, and main()'s summary line then died with KeyError instead of reporting the
+            # run as unscorable -- which is how it failed on a table whose references no longer
+            # carry its forget task.
+            k0 = "FORGET" if task == forget else SHORT.get(task, task)
+            row[k0] = np.nan
+            row[k0 + "_nogap"] = True
             continue
         gb, gf = float(tb[r[0]]), float(tf[r[0]])
         # Retention divides by (base - floor) AT THE RUN'S OWN BEST LAYER. When that gap is small
@@ -73,6 +87,7 @@ def score(tag, forget, retains, base, ri, metric="auroc"):
         key = "FORGET" if task == forget else SHORT.get(task, task)
         row[key] = round(float(ret), 4)
         row[key + "_auroc"] = round(r[1], 4)
+        row[key + "_L"] = int(r[0])
         row[key + "_gap"] = round(float(gap), 4)
         if task != forget and np.isfinite(ret):
             mins.append(ret)
@@ -89,7 +104,12 @@ def main():
     ap.add_argument("--retain", nargs="*", default=RETAIN_TASKS)
     ap.add_argument("--base", default="GenomeOcean-100M")
     ap.add_argument("--randinit", default="GenomeOcean-100M_randinit_s0")
-    ap.add_argument("--metric", default="auroc")
+    ap.add_argument("--metric", default="auroc",
+                    help="column REPORTED at the chosen layer (test auroc).")
+    ap.add_argument("--select-metric", default="dev_auroc",
+                    help="column the best layer is CHOSEN on. dev_auroc (default) keeps test "
+                         "out of model selection; 'auroc' reproduces the old select-on-test "
+                         "protocol, which is also emitted alongside as *_testsel.")
     ap.add_argument("--note", default="")
     ap.add_argument("--out", default=None)
     ap.add_argument("--show", action="store_true")
@@ -97,18 +117,30 @@ def main():
 
     out = RESULTS_DIR / args.out if args.out else OUT
     rows = pd.read_csv(out, sep="\t").to_dict("records") if out.exists() else []
+    prev = {x["run"]: x for x in rows}
     for tag in args.tags:
         try:
-            r = score(tag, args.forget, args.retain, args.base, args.randinit, args.metric)
+            r = score(tag, args.forget, args.retain, args.base, args.randinit,
+                      args.metric, args.select_metric)
+            # The old protocol, kept beside the new one so every table shows both.
+            rt = score(tag, args.forget, args.retain, args.base, args.randinit,
+                       args.metric, args.metric)
         except Exception as e:
             print(f"[frontier_all] SKIP {tag}: {e}", flush=True)
             continue
-        r["note"] = args.note
+        for k in ("FORGET", "retain_min", "ok"):
+            r[k + "_testsel"] = rt.get(k)
+        # Re-scoring an existing row must not blank its provenance.
+        r["note"] = args.note or prev.get(tag, {}).get("note", "")
         rows = [x for x in rows if x["run"] != tag] + [r]
         cells = " ".join(
             f"{SHORT.get(t, t)} {r.get(SHORT.get(t, t), float('nan')):+.0%}"
             + ("!" if r.get(SHORT.get(t, t) + "_nogap") else "")
             for t in args.retain)
+        if not np.isfinite(r.get("FORGET", np.nan)):
+            print(f"[frontier_all] {tag}: NOT SCORABLE -- no eligible layer for "
+                  f"{args.forget} against {args.base}/{args.randinit}", flush=True)
+            continue
         print(f"[frontier_all] {tag}: FORGET {r['FORGET']:+.0%} | {cells} | "
               f"worst retain {r['retain_min']:+.0%}  ok:{r['ok']}"
               f"   (! = no layer with base-floor gap >= {MIN_GAP})", flush=True)
