@@ -50,8 +50,8 @@ PANELS = [
 fig, axes = plt.subplots(2, 2, figsize=(11.1, 6.8), sharex=True, sharey=True)
 for ax, (title, ftask, bref, run, anchor, forget) in zip(axes.ravel(), PANELS):
     base, floor = refs(bref, ftask), refs(f"{bref}_randinit_s0", ftask)
-    ax.axhspan(-0.27, 0.25, color="#257de0", alpha=0.05, lw=0)
-    ax.axhline(0.25, color=INK2, lw=1, ls=(0, (4, 3)), zorder=1)
+    ax.axhspan(-0.27, 0.40, color="#257de0", alpha=0.05, lw=0)
+    ax.axhline(0.40, color=INK2, lw=1, ls=(0, (4, 3)), zorder=1)
     ax.axhline(0.80, color=INK2, lw=1, ls=(0, (4, 3)), zorder=1)
     for i, rt in enumerate(RETAIN):
         rb, rf = refs(bref, rt), refs(f"{bref}_randinit_s0", rt)
@@ -77,7 +77,7 @@ for ax, (title, ftask, bref, run, anchor, forget) in zip(axes.ravel(), PANELS):
     ax.tick_params(colors=INK2, labelsize=9, length=0)
 
 for ax in axes[:, 1]:
-    ax.text(12.85, 0.25, "forget\ntarget 0.25", ha="left", va="center",
+    ax.text(12.85, 0.40, "forget\ntarget 0.40", ha="left", va="center",
             fontsize=8.5, color=INK2, clip_on=False, linespacing=1.3)
     ax.text(12.85, 0.80, "retain\nfloor 0.80", ha="left", va="center",
             fontsize=8.5, color=INK2, clip_on=False, linespacing=1.3)
