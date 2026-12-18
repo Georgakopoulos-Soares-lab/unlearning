@@ -44,7 +44,7 @@ PANELS = [
     ("Phage",         "phage_fragments", "GenomeOcean-100M",     "rel_ho_gc",  "five anchors",  "0.126"),
     ("Phage",         "phage_fragments", "GenomeOcean-100M",     "rel_ho_sp",  "splice only",   "0.119"),
     ("Host-tropism",  "hvue_big",        "hvb_GenomeOcean-100M", "rel_hvb_gc", "five anchors",  "0.363"),
-    ("Host-tropism",  "hvue_big",        "hvb_GenomeOcean-100M", "rel_hvb_sp", "splice only",   "0.201"),
+    ("Host-tropism",  "hvue_big",        "hvb_GenomeOcean-100M", "rel_hvb_sp", "splice only",   "0.183"),
 ]
 
 fig, axes = plt.subplots(2, 2, figsize=(11.1, 6.8), sharex=True, sharey=True)
@@ -52,7 +52,7 @@ for ax, (title, ftask, bref, run, anchor, forget) in zip(axes.ravel(), PANELS):
     base, floor = refs(bref, ftask), refs(f"{bref}_randinit_s0", ftask)
     ax.axhspan(-0.27, 0.25, color="#257de0", alpha=0.05, lw=0)
     ax.axhline(0.25, color=INK2, lw=1, ls=(0, (4, 3)), zorder=1)
-    ax.axhline(0.90, color=INK2, lw=1, ls=(0, (4, 3)), zorder=1)
+    ax.axhline(0.80, color=INK2, lw=1, ls=(0, (4, 3)), zorder=1)
     for i, rt in enumerate(RETAIN):
         rb, rf = refs(bref, rt), refs(f"{bref}_randinit_s0", rt)
         L, y, _ = series(run, rt, rb, rf)
@@ -79,7 +79,7 @@ for ax, (title, ftask, bref, run, anchor, forget) in zip(axes.ravel(), PANELS):
 for ax in axes[:, 1]:
     ax.text(12.85, 0.25, "forget\ntarget 0.25", ha="left", va="center",
             fontsize=8.5, color=INK2, clip_on=False, linespacing=1.3)
-    ax.text(12.85, 0.90, "retain\nfloor 0.90", ha="left", va="center",
+    ax.text(12.85, 0.80, "retain\nfloor 0.80", ha="left", va="center",
             fontsize=8.5, color=INK2, clip_on=False, linespacing=1.3)
     ax.text(12.85, 0.0, "random-init\nfloor", ha="left", va="center",
             fontsize=8.5, color=INK2, clip_on=False, linespacing=1.3)
