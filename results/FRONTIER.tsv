@@ -18,7 +18,12 @@ confine_md	0.9529	3	0.9304	0.9316	3	1.0065	YES	rank-12 confinement, MEAN-DIFFERE
 rl_distill_clean	0.9621	4	0.9351	0.9453	11	1.0069	YES	distill randinit, 1000 steps
 maxent_lens_100M_phage_emp_1400	0.9395	2	0.9443	0.9485	11	1.0155	YES	
 rl_100M_phage_emp_seqL1	0.9567	3	0.9446	0.8997	2	0.9024	YES	
+mmdpair_100M_L12	0.9691	12	0.9509	0.939	12	1.006	YES	MMD pool=12 --steps 1000 --mon-every 250 --B 16 --match pair --beta 10
 confine_r1	0.9713	11	0.9527	0.9352	11	0.9803	YES	global rank-12 confinement, fold_all, no training
+mmdpair_100M_L12_B32	0.9747	12	0.9673	0.9374	12	1.0016	YES	MMD pool=12 --steps 1000 --mon-every 250 --B 32 --match pair --beta 10
 leace_fold_L0	0.9776	10	0.9752	0.9372	10	0.9929	YES	
 gd_100M_phage_emp_2ep	0.9753	6	0.9779	0.9448	5	1.0228	YES	
+perdim_100M_L12_B32	0.9785	12	0.9783	0.9418	12	1.014	YES	MMD pool=12 --steps 1000 --mon-every 250 --B 32 --match perdim --beta 10
+sig_100M_L12	0.9822	12	0.989	0.9387	12	1.0053	YES	MMD pool=12 --steps 1000 --mon-every 250 --B 32 --match sigreg --beta 10 --sig-bank 256 --sig-dirs 256
 ld_self	0.9838	10	0.994	0.9439	11	1.0034	YES	leace-target distill --max-steps 2000 --lr 1e-5
+sig_100M_L1	0.923	1	1.0033	0.9105	1	1.0028	YES	SIGReg pool=1, LoRA block 0, beta 1000, B32 bank256

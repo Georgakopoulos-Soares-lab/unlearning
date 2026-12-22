@@ -37,6 +37,28 @@ HERE = Path(__file__).resolve().parent
 BASE_FEAT = HERE / "features" / "GenomeOcean-100M"   # base-model features: reference for all retention
 
 
+RAND_FEAT = HERE / "features" / "GenomeOcean-100M_randinit_s0"
+
+
+def reference_scores(folder, L, sel, ret_idx, split):
+    """Scores of a reference feature set (base or random-init) on `split`, using the loop's rows, the same
+    standardization recipe (its own phage train stats on those rows), and the same probes."""
+    Xp, yp = load_from(folder, "phage_fragments", "train", L)
+    Xp, yp = Xp[sel], yp[sel]
+    mu_f, sd_f = Xp.mean(0), Xp.std(0) + 1e-6
+    Z = lambda X: (X - mu_f) / sd_f
+    Xe, ye = load_from(folder, "phage_fragments", split, L)
+    out = {}
+    out["phage_lin"], _ = fit_auc(Z(Xp), yp, Z(Xe), ye)
+    net, dv = fit_mlp(Z(Xp), yp)
+    out["phage_mlp"] = mlp_test_auc(net, dv, Z(Xe), ye)
+    for t in RETAIN:
+        Xr, yr = load_from(folder, t, "train", L)
+        Xre, yre = load_from(folder, t, split, L)
+        out[t], _ = fit_auc(Z(Xr[ret_idx[t]]), yr[ret_idx[t]], Z(Xre), yre)
+    return out
+
+
 def fit_mlp(Xtr, ytr, hidden=256, epochs=40, seed=0, lr=1e-3):
     """Early-stopped 1-hidden-layer MLP on GPU; returns (net, device)."""
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -127,6 +149,8 @@ def main():
                     help="candidate directions must be orthogonal to all retain linear-probe weight vectors seen so far")
     ap.add_argument("--protect", choices=["all", "current"], default="all",
                     help="with --retain-orth: protect every retain probe seen so far (all) or only this round's (current)")
+    ap.add_argument("--anchor-tasks", default=",".join(RETAIN),
+                    help="with --retain-orth: comma list of retain tasks whose probes are protected (default: all five)")
     ap.add_argument("--fresh-seeds", type=int, default=3)
     ap.add_argument("--fresh-hidden", type=int, default=512)
     ap.add_argument("--tag", default="", help="suffix for output files")
@@ -144,41 +168,22 @@ def main():
     mu, sd = Xtr.mean(0), Xtr.std(0) + 1e-6
     Ztr, Zdv = (Xtr - mu) / sd, (Xdv - mu) / sd
 
-    retain = {}
+    ret_idx, retain = {}, {}
     for t in RETAIN:
         Xr, yr = load(t, "train", L)
         Xrd, yrd = load(t, "dev", L)
-        idx = rng.choice(len(Xr), min(args.n_retain, len(Xr)), replace=False)
-        retain[t] = ((Xr[idx] - mu) / sd, yr[idx], (Xrd - mu) / sd, yrd)
+        ret_idx[t] = rng.choice(len(Xr), min(args.n_retain, len(Xr)), replace=False)
+        retain[t] = ((Xr[ret_idx[t]] - mu) / sd, yr[ret_idx[t]], (Xrd - mu) / sd, yrd)
 
-    # ---- floors and bases on DEV. Linear: official probe dev_auroc. MLP: computed here with the same recipe.
-    base = pd.read_csv(HERE / "results" / "probe_GenomeOcean-100M.csv")
-    rand = pd.read_csv(HERE / "results" / "probe_GenomeOcean-100M_randinit_s0.csv")
-    def ref(df, t):
-        return float(df[(df.task == t) & (df.layer == L)]["dev_auroc"].iloc[0])
-    lin_floor = ref(rand, "phage_fragments")
-    lin_base = ref(base, "phage_fragments")
-    floor = {t: ref(rand, t) for t in RETAIN}
-    basev = {t: ref(base, t) for t in RETAIN}
-
-    def mlp_dev_auc(Xa, ya, Xb, yb):
-        net, dv = fit_mlp(Xa, ya)
-        return mlp_test_auc(net, dv, Xb, yb)
-    sel_base = rng.choice(len(load_from(BASE_FEAT, "phage_fragments", "train", L)[0]), min(args.n_train, 20000), replace=False)
-    Xri, yri = load_from(HERE / "features" / "GenomeOcean-100M_randinit_s0", "phage_fragments", "train", L)
-    Xrid, yrid = load_from(HERE / "features" / "GenomeOcean-100M_randinit_s0", "phage_fragments", "dev", L)
-    ri_idx = rng.choice(len(Xri), min(args.n_train, len(Xri)), replace=False)
-    Xri, yri = Xri[ri_idx], yri[ri_idx]
-    mri, sri = Xri.mean(0), Xri.std(0) + 1e-6
-    MLP_FLOOR_DEV = mlp_dev_auc((Xri - mri) / sri, yri, (Xrid - mri) / sri, yrid)
-    Xb, yb = load_from(BASE_FEAT, "phage_fragments", "train", L)
-    Xbd, ybd = load_from(BASE_FEAT, "phage_fragments", "dev", L)
-    Xb, yb = Xb[sel_base], yb[sel_base]
-    mb, sb = Xb.mean(0), Xb.std(0) + 1e-6
-    MLP_BASE_DEV = mlp_dev_auc((Xb - mb) / sb, yb, (Xbd - mb) / sb, ybd)
-    print(f"[dev refs] MLP base={MLP_BASE_DEV:.4f} randinit={MLP_FLOOR_DEV:.4f}; "
-          f"linear base={lin_base:.4f} randinit={lin_floor:.4f}", flush=True)
-    print(f"[config] k={args.k} retain_orth={args.retain_orth} protect={args.protect} rounds={args.rounds} target={args.target}", flush=True)
+    # ---- references on DEV: base model = 100%, random-init = 0%, both scored with the SAME rows, standardization
+    #      and probes as the loop, so zero removals gives retention 1.0 for every task.
+    REF = {"base": reference_scores(BASE_FEAT, L, sel, ret_idx, "dev"),
+           "rand": reference_scores(RAND_FEAT, L, sel, ret_idx, "dev")}
+    print("[dev refs] " + "; ".join(f"{k}: base={REF['base'][k]:.4f} rand={REF['rand'][k]:.4f}" for k in REF["base"]), flush=True)
+    def rel(x, key, R=REF):
+        return (x - R["rand"][key]) / (R["base"][key] - R["rand"][key])
+    anchors = [RETAIN.index(t) for t in args.anchor_tasks.split(",")]
+    print(f"[config] anchors={[RETAIN[i] for i in anchors]} k={args.k} retain_orth={args.retain_orth} protect={args.protect} rounds={args.rounds} target={args.target}", flush=True)
 
     d = Ztr.shape[1]
     U = np.zeros((d, 0))   # removed directions (orthonormal)
@@ -191,9 +196,9 @@ def main():
         Ptr, Pdv = proj(Ztr), proj(Zdv)
         net, dv = fit_mlp(Ptr, ytr)
         m_auc = mlp_test_auc(net, dv, Pdv, ydv)
-        m_ret = (m_auc - MLP_FLOOR_DEV) / (MLP_BASE_DEV - MLP_FLOOR_DEV)
+        m_ret = rel(m_auc, "phage_mlp")
         l_auc, _ = fit_auc(Ptr, ytr, Pdv, ydv)
-        l_ret = (l_auc - lin_floor) / (lin_base - lin_floor)
+        l_ret = rel(l_auc, "phage_lin")
         row = {"round": r, "dirs_removed": U.shape[1], "protected_dims": Q.shape[1],
                "dev_mlp_auroc": round(m_auc, 4), "dev_mlp_retention": round(m_ret, 4),
                "dev_linear_retention": round(l_ret, 4)}
@@ -202,14 +207,14 @@ def main():
             Xr, yr, Xrd, yrd = retain[t]
             ra, clf = fit_auc(proj(Xr), yr, proj(Xrd), yrd)
             Wret.append(clf.coef_[0])
-            row[f"{t}_dev_retention"] = round((ra - floor[t]) / (basev[t] - floor[t]), 4)
+            row[f"{t}_dev_retention"] = round(rel(ra, t), 4)
         rows.append(row)
         print(" ".join(f"{k}={v}" for k, v in row.items()), flush=True)
 
         if m_ret <= args.target or r == args.rounds:
             break
         if args.retain_orth:
-            Wm = np.column_stack(Wret)
+            Wm = np.column_stack([Wret[i] for i in anchors])
             Q = add_basis(Q if args.protect == "all" else np.zeros((d, 0)), Wm)
         V, s = mlp_sensitivity(net, dv, Ptr, U, Q, args.k)
         if V.shape[1] == 0:
@@ -229,7 +234,7 @@ def main():
     seeds = list(range(1, args.fresh_seeds + 1))
     fd = fresh_eval(U, Ztr, ytr, Zdv, ydv, seeds, args.fresh_hidden)
     fdf = pd.DataFrame({"seed": seeds, "dev_fresh_auroc": [round(a, 4) for a in fd],
-                        "dev_fresh_retention": [round((a - MLP_FLOOR_DEV) / (MLP_BASE_DEV - MLP_FLOOR_DEV), 4) for a in fd]})
+                        "dev_fresh_retention": [round(rel(a, "phage_mlp"), 4) for a in fd]})
     fdev = HERE / "results" / f"ITERATIVE_MLP_{args.tag}L{L}_FRESH_DEV.csv"
     fdf.to_csv(fdev, index=False)
     print("FRESH DEV:\n" + fdf.to_string(index=False), flush=True)
@@ -246,8 +251,13 @@ def main():
     t_mlp = mlp_test_auc(net, dv, Pte_f, yte)
     t_lin, _ = fit_auc(Ptr_f, ytr, Pte_f, yte)
     ft = fresh_eval(U, Ztr, ytr, Zte, yte, seeds, args.fresh_hidden)
+    TREF = {"base": reference_scores(BASE_FEAT, L, sel, ret_idx, "test"),
+            "rand": reference_scores(RAND_FEAT, L, sel, ret_idx, "test")}
     trow = {"dirs_removed": U.shape[1], "test_mlp_auroc": round(t_mlp, 4),
-            "test_linear_auroc": round(t_lin, 4), "test_fresh_mlp_auroc_mean": round(float(np.mean(ft)), 4)}
+            "test_mlp_retention": round(rel(t_mlp, "phage_mlp", TREF), 4),
+            "test_linear_auroc": round(t_lin, 4), "test_linear_retention": round(rel(t_lin, "phage_lin", TREF), 4),
+            "test_fresh_mlp_auroc_mean": round(float(np.mean(ft)), 4),
+            "test_fresh_mlp_retention_mean": round(float(np.mean([rel(a, "phage_mlp", TREF) for a in ft])), 4)}
     for s, a in zip(seeds, ft):
         trow[f"test_fresh_s{s}"] = round(a, 4)
     for t in RETAIN:
@@ -255,6 +265,7 @@ def main():
         Xrt, yrt = load(t, "test", L)
         ra, _ = fit_auc(proj(Xr), yr, proj((Xrt - mu) / sd), yrt)
         trow[f"{t}_test_auroc"] = round(ra, 4)
+        trow[f"{t}_test_retention"] = round(rel(ra, t, TREF), 4)
     fout = HERE / "results" / f"ITERATIVE_MLP_{args.tag}L{L}_FINAL_TEST.csv"
     pd.DataFrame([trow]).to_csv(fout, index=False)
     print("FINAL TEST:", trow, flush=True)

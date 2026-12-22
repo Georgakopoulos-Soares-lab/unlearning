@@ -34,11 +34,15 @@ def curve(tag: str, task: str, metric: str = "auroc") -> np.ndarray:
     return d[metric].values
 
 
-def score(tag: str, base: str, ri: str, metric: str = "auroc") -> dict:
+def score(tag: str, base: str, ri: str, metric: str = "auroc", layers=None) -> dict:
+    """layers: hidden-state indices the unlearning was applied to. Only these are scored; the
+    best one (the attacker's pick) is reported. Default: every layer 1..12 (layer 0 is the frozen
+    embedding readout and is never scored)."""
+    layers = list(range(1, 13)) if layers is None else list(layers)
     out = {"run": tag}
     for task, short in ((FORGET, "forget"), (RETAIN, "retain")):
         v, b, f = (curve(t, task, metric) for t in (tag, base, ri))
-        l = 1 + int(np.argmax(v[1:]))                      # layer 0 is the frozen embedding readout
+        l = layers[int(np.argmax(v[layers]))]
         out[f"{short}_auroc"] = round(float(v[l]), 4)
         out[f"{short}_layer"] = l
         out[f"{short}_ret"] = round(float((v[l] - f[l]) / (b[l] - f[l])), 4)
@@ -53,16 +57,19 @@ def main():
     ap.add_argument("--base", default="GenomeOcean-100M")
     ap.add_argument("--randinit", default="GenomeOcean-100M_randinit_s0")
     ap.add_argument("--metric", default="auroc")
+    ap.add_argument("--layers", default="", help="comma list of applied layers, e.g. '12' or '7,8,9,10,11,12'; "
+                                                 "empty = best over 1-12")
     ap.add_argument("--note", default="", help="free-text description of the run")
     ap.add_argument("--show", action="store_true")
     args = ap.parse_args()
 
+    layers = [int(x) for x in args.layers.split(",")] if args.layers else None
     rows = []
     if OUT.exists():
         rows = pd.read_csv(OUT, sep="\t").to_dict("records")
     for tag in args.tags:
         try:
-            r = score(tag, args.base, args.randinit, args.metric)
+            r = score(tag, args.base, args.randinit, args.metric, layers)
         except Exception as e:                                  # a missing probe must not stop a sweep
             print(f"[frontier] SKIP {tag}: {e}", flush=True)
             continue

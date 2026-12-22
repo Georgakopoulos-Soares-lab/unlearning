@@ -145,17 +145,20 @@ def main():
     sub = rng.choice(len(tr_seqs), min(args.verify_train, len(tr_seqs)), replace=False)
     Ztr_p = ((base_tr[sub] - mu) / sd) @ Pn                    # projected base TRAIN features (standardized)
     Zdv_p = Zdv_base @ Pn
-    Zdv_e = ((edited_dv - mu) / sd) @ Pn
+    Zdv_e = (edited_dv - mu) / sd                              # unprojected edited features (no Pn mask)
     net, dv = fit_mlp(Ztr_p, tr_y[sub])
     proj_auc = mlp_test_auc(net, dv, Zdv_p, dv_y)
     edit_auc = mlp_test_auc(net, dv, Zdv_e, dv_y)
+    net_e, dv_e = fit_mlp(((base_tr[sub] - mu) / sd), tr_y[sub])
+    edit_fresh_auc = mlp_test_auc(net_e, dv_e, Zdv_e, dv_y)
     l_proj, _ = fit_auc(Ztr_p, tr_y[sub], Zdv_p, dv_y)
-    print(f"[verify dev] MLP AUROC: projected base = {proj_auc:.4f}; edited model = {edit_auc:.4f}; "
-          f"linear projected = {l_proj:.4f}", flush=True)
+    print(f"[verify dev] MLP AUROC: projected base = {proj_auc:.4f}; edited model (unproj, proj-probe) = {edit_auc:.4f}; "
+          f"edited model (unproj, base-probe) = {edit_fresh_auc:.4f}; linear projected = {l_proj:.4f}", flush=True)
 
     row = {"run": args.run, "dirs": U.shape[1], "tokens": n_tok, "dev_pooled_rel_err": round(float(rel_err), 4),
            "dev_pooled_cos": round(cos, 5), "dev_mlp_auroc_projected": round(proj_auc, 4),
-           "dev_mlp_auroc_edited": round(edit_auc, 4), "dev_linear_auroc_projected": round(l_proj, 4)}
+           "dev_mlp_auroc_edited": round(edit_auc, 4), "dev_mlp_auroc_edited_base_probe": round(edit_fresh_auc, 4),
+           "dev_linear_auroc_projected": round(l_proj, 4)}
     pd.DataFrame([row]).to_csv(HERE / "results" / f"EDIT_{args.run}.csv", index=False)
     print("wrote results/EDIT_" + args.run + ".csv", flush=True)
 
