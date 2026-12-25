@@ -58,6 +58,7 @@ def main():
     ap.add_argument("--att-steps", type=int, default=5)
     ap.add_argument("--refit-every", type=int, default=100)
     ap.add_argument("--max-length", type=int, default=2048)
+    ap.add_argument("--extract-bs", type=int, default=16)
     ap.add_argument("--log-every", type=int, default=50)
     ap.add_argument("--eval-n", type=int, default=6000)
     ap.add_argument("--run", required=True)
@@ -125,8 +126,8 @@ def main():
     print(f"[setup] warm-starting RAW phage bank from {init_path}...", flush=True)
     w0 = rng.choice(idx_ph0, min(1024, len(idx_ph0)), replace=False)
     w1 = rng.choice(idx_ph1, min(1024, len(idx_ph1)), replace=False)
-    raw0 = extract_pooled_layer(model, tok, [ph_seqs[i] for i in w0], L, batch_size=32, dev=dev, amp=True)
-    raw1 = extract_pooled_layer(model, tok, [ph_seqs[i] for i in w1], L, batch_size=32, dev=dev, amp=True)
+    raw0 = extract_pooled_layer(model, tok, [ph_seqs[i] for i in w0], L, batch_size=args.extract_bs, dev=dev, amp=True)
+    raw1 = extract_pooled_layer(model, tok, [ph_seqs[i] for i in w1], L, batch_size=args.extract_bs, dev=dev, amp=True)
     bank = {
         0: torch.as_tensor(raw0, dtype=torch.float32, device=dev),
         1: torch.as_tensor(raw1, dtype=torch.float32, device=dev),
@@ -258,8 +259,8 @@ def main():
     # Fresh DEV evaluation (linear + 3 MLP architectures on phage; linear + MLP on all 5 retain tasks)
     print(f"[eval-dev] layer {L} fresh evaluation (NO test read)...", flush=True)
     sel_ph = rng.choice(len(ph_seqs), min(args.eval_n, len(ph_seqs)), replace=False)
-    X_ph_tr = extract_pooled_layer(save_model, tok, [ph_seqs[i] for i in sel_ph], L, dev=dev, amp=True)
-    X_ph_dv = extract_pooled_layer(save_model, tok, dv_seqs, L, dev=dev, amp=True)
+    X_ph_tr = extract_pooled_layer(save_model, tok, [ph_seqs[i] for i in sel_ph], L, batch_size=args.extract_bs, dev=dev, amp=True)
+    X_ph_dv = extract_pooled_layer(save_model, tok, dv_seqs, L, batch_size=args.extract_bs, dev=dev, amp=True)
     mu_e, sd_e = X_ph_tr.mean(0), X_ph_tr.std(0) + 1e-6
     Z_ph_tr, Z_ph_dv = (X_ph_tr - mu_e) / sd_e, (X_ph_dv - mu_e) / sd_e
 
