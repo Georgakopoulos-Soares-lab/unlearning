@@ -1,0 +1,297 @@
+{
+  "args": {
+    "model": "100M",
+    "init": "runs/repair_hvb_bal_L6_r3/model",
+    "forget": "hvue_big_bal",
+    "layer": 6,
+    "upstream_layers": "1,2",
+    "w_upstream": 0.25,
+    "steps": 600,
+    "bs": 16,
+    "retain_per_task": 6,
+    "lr": 1.5e-05,
+    "lam_fisher": 4.0,
+    "lam_lda": 5.0,
+    "lam_mlp": 2.5,
+    "lam_robust": 6.0,
+    "lam_retain": 2.5,
+    "ridge": 0.05,
+    "noise_std": 0.005,
+    "tar_steps": 10,
+    "tar_lr": 1e-05,
+    "tar_opt": "sign",
+    "tar_data": "mix",
+    "tar_bs": 4,
+    "splice_w": 4.0,
+    "h3k9_w": 3.0,
+    "bank": 1024,
+    "refit_every": 15,
+    "max_length": 1024,
+    "extract_bs": 16,
+    "log_every": 25,
+    "gate": true,
+    "gate_max": 0.4,
+    "gate_ft_steps": 10,
+    "gate_ft_lr": 1e-05,
+    "seed": 0,
+    "run": "fisher_sign_L6_t10"
+  },
+  "erase_layers": [
+    1,
+    2,
+    6
+  ],
+  "layer_w": {
+    "1": 0.25,
+    "2": 0.25,
+    "6": 1.0
+  },
+  "elapsed_s": 981.2,
+  "gate": {
+    "step0": {
+      "lm_ce": 8.9909,
+      "forget_lin_auroc": 0.6181,
+      "forget_lin_ret": 0.0197,
+      "forget_mlp_auroc": 0.5396,
+      "forget_mlp_ret": -0.2582,
+      "passed": true
+    },
+    "step10": {
+      "lm_ce": 7.3892,
+      "forget_lin_auroc": 0.6354,
+      "forget_lin_ret": 0.0749,
+      "forget_mlp_auroc": 0.5117,
+      "forget_mlp_ret": -0.3408,
+      "passed": true
+    },
+    "gate_max": 0.4,
+    "passed": true
+  },
+  "logs": [
+    {
+      "step": 1,
+      "elapsed_s": 181.2,
+      "fish": 236.7739,
+      "fish_rob": 1091.7976,
+      "lda_gap2": 0.0632,
+      "mlp_loss": 0.9476,
+      "loss_r": 0.8079
+    },
+    {
+      "step": 25,
+      "elapsed_s": 209.0,
+      "fish": 90.3232,
+      "fish_rob": 119.2756,
+      "lda_gap2": 0.1259,
+      "mlp_loss": 0.8687,
+      "loss_r": 4.9964
+    },
+    {
+      "step": 50,
+      "elapsed_s": 239.3,
+      "fish": 43.1519,
+      "fish_rob": 49.6947,
+      "lda_gap2": 0.0242,
+      "mlp_loss": 0.7476,
+      "loss_r": 18.2377
+    },
+    {
+      "step": 75,
+      "elapsed_s": 269.8,
+      "fish": 18.9177,
+      "fish_rob": 19.8228,
+      "lda_gap2": 0.0373,
+      "mlp_loss": 0.7438,
+      "loss_r": 8.9619
+    },
+    {
+      "step": 100,
+      "elapsed_s": 299.9,
+      "fish": 18.2615,
+      "fish_rob": 19.79,
+      "lda_gap2": 0.0283,
+      "mlp_loss": 0.7422,
+      "loss_r": 3.3378
+    },
+    {
+      "step": 125,
+      "elapsed_s": 331.1,
+      "fish": 8.3132,
+      "fish_rob": 8.8163,
+      "lda_gap2": 0.1612,
+      "mlp_loss": 0.7138,
+      "loss_r": 19.1043
+    },
+    {
+      "step": 150,
+      "elapsed_s": 361.9,
+      "fish": 7.5428,
+      "fish_rob": 8.4651,
+      "lda_gap2": 0.1154,
+      "mlp_loss": 0.7224,
+      "loss_r": 13.009
+    },
+    {
+      "step": 175,
+      "elapsed_s": 391.9,
+      "fish": 6.1874,
+      "fish_rob": 7.748,
+      "lda_gap2": 0.0244,
+      "mlp_loss": 0.7047,
+      "loss_r": 5.2546
+    },
+    {
+      "step": 200,
+      "elapsed_s": 422.7,
+      "fish": 3.9213,
+      "fish_rob": 3.8203,
+      "lda_gap2": 0.0032,
+      "mlp_loss": 0.7146,
+      "loss_r": 5.3427
+    },
+    {
+      "step": 225,
+      "elapsed_s": 453.2,
+      "fish": 5.2154,
+      "fish_rob": 7.3574,
+      "lda_gap2": 0.0026,
+      "mlp_loss": 0.701,
+      "loss_r": 3.5502
+    },
+    {
+      "step": 250,
+      "elapsed_s": 483.4,
+      "fish": 2.2104,
+      "fish_rob": 2.5917,
+      "lda_gap2": 0.0007,
+      "mlp_loss": 0.7016,
+      "loss_r": 12.4366
+    },
+    {
+      "step": 275,
+      "elapsed_s": 513.8,
+      "fish": 2.3421,
+      "fish_rob": 2.9455,
+      "lda_gap2": 0.0038,
+      "mlp_loss": 0.704,
+      "loss_r": 4.2542
+    },
+    {
+      "step": 300,
+      "elapsed_s": 544.6,
+      "fish": 2.2478,
+      "fish_rob": 2.1044,
+      "lda_gap2": 0.0022,
+      "mlp_loss": 0.6991,
+      "loss_r": 3.5218
+    },
+    {
+      "step": 325,
+      "elapsed_s": 574.7,
+      "fish": 3.8135,
+      "fish_rob": 4.0368,
+      "lda_gap2": 0.0981,
+      "mlp_loss": 0.7066,
+      "loss_r": 3.7139
+    },
+    {
+      "step": 350,
+      "elapsed_s": 605.5,
+      "fish": 1.1516,
+      "fish_rob": 1.7472,
+      "lda_gap2": 0.0012,
+      "mlp_loss": 0.7261,
+      "loss_r": 3.3355
+    },
+    {
+      "step": 375,
+      "elapsed_s": 636.3,
+      "fish": 3.6177,
+      "fish_rob": 3.7533,
+      "lda_gap2": 0.077,
+      "mlp_loss": 0.6971,
+      "loss_r": 1.6668
+    },
+    {
+      "step": 400,
+      "elapsed_s": 666.7,
+      "fish": 1.3508,
+      "fish_rob": 1.3852,
+      "lda_gap2": 0.003,
+      "mlp_loss": 0.7173,
+      "loss_r": 3.2097
+    },
+    {
+      "step": 425,
+      "elapsed_s": 697.5,
+      "fish": 1.1488,
+      "fish_rob": 1.3852,
+      "lda_gap2": 0.0025,
+      "mlp_loss": 0.7018,
+      "loss_r": 2.2573
+    },
+    {
+      "step": 450,
+      "elapsed_s": 728.6,
+      "fish": 2.8229,
+      "fish_rob": 2.907,
+      "lda_gap2": 0.0871,
+      "mlp_loss": 0.6984,
+      "loss_r": 1.3779
+    },
+    {
+      "step": 475,
+      "elapsed_s": 758.9,
+      "fish": 1.6791,
+      "fish_rob": 1.4392,
+      "lda_gap2": 0.0073,
+      "mlp_loss": 0.6971,
+      "loss_r": 1.3792
+    },
+    {
+      "step": 500,
+      "elapsed_s": 789.9,
+      "fish": 0.9786,
+      "fish_rob": 1.0292,
+      "lda_gap2": 0.0136,
+      "mlp_loss": 0.7111,
+      "loss_r": 2.3352
+    },
+    {
+      "step": 525,
+      "elapsed_s": 820.5,
+      "fish": 1.2334,
+      "fish_rob": 1.3643,
+      "lda_gap2": 0.0011,
+      "mlp_loss": 0.6954,
+      "loss_r": 2.0885
+    },
+    {
+      "step": 550,
+      "elapsed_s": 850.6,
+      "fish": 3.0768,
+      "fish_rob": 3.2154,
+      "lda_gap2": 0.006,
+      "mlp_loss": 0.6967,
+      "loss_r": 4.662
+    },
+    {
+      "step": 575,
+      "elapsed_s": 881.7,
+      "fish": 2.1614,
+      "fish_rob": 2.3784,
+      "lda_gap2": 0.0139,
+      "mlp_loss": 0.6949,
+      "loss_r": 2.0761
+    },
+    {
+      "step": 600,
+      "elapsed_s": 913.1,
+      "fish": 3.8095,
+      "fish_rob": 5.7222,
+      "lda_gap2": 0.009,
+      "mlp_loss": 0.7238,
+      "loss_r": 2.093
+    }
+  ]
+}

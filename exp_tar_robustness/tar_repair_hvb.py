@@ -100,6 +100,8 @@ def main():
     ap.add_argument("--extract-bs", type=int, default=16)
     ap.add_argument("--log-every", type=int, default=25)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--gate", action="store_true", help="eval fresh L6 probes at end; exit 2 if forget > gate-max")
+    ap.add_argument("--gate-max", type=float, default=0.40)
     ap.add_argument("--run", required=True)
     args = ap.parse_args()
 
@@ -394,13 +396,64 @@ def main():
 
     res_path = EXP_DIR / "results" / f"tar_{args.run}.json"
     res_path.parent.mkdir(parents=True, exist_ok=True)
+    gate_result = None
+    if args.gate:
+        print(f"[tar:{args.run}] running fresh L{L_eval} gate check...", flush=True)
+        merged.eval()
+        rand_feat = BENCH_DIR / "features" / f"GenomeOcean-{args.model}_randinit_s0"
+        f_tr_s, f_tr_y = load_seqs(args.forget, "train")
+        f_dv_s, f_dv_y = load_seqs(args.forget, "dev")
+        sel_ft = rng.choice(len(f_tr_s), min(4000, len(f_tr_s)), replace=False)
+        sel_fd = rng.choice(len(f_dv_s), min(1500, len(f_dv_s)), replace=False)
+        f_tr_sub = [f_tr_s[i] for i in sel_ft]
+        f_dv_sub = [f_dv_s[i] for i in sel_fd]
+        f_tr_ys, f_dv_ys = f_tr_y[sel_ft], f_dv_y[sel_fd]
+
+        def ref_f(folder):
+            Xt = np.load(folder / f"{args.forget}_train.npz")["X"][L_eval][sel_ft].astype(np.float32)
+            Xd = np.load(folder / f"{args.forget}_dev.npz")["X"][L_eval][sel_fd].astype(np.float32)
+            yt = np.load(folder / f"{args.forget}_train.npz")["y"][sel_ft]
+            yd = np.load(folder / f"{args.forget}_dev.npz")["y"][sel_fd]
+            mu, sd = Xt.mean(0), Xt.std(0) + 1e-6
+            Z = lambda X: (X - mu) / sd
+            lin, _ = fit_linear_torch(Z(Xt), yt, dev=dev)
+            fl = linear_auroc(lin, Z(Xd), yd, dev=dev)
+            _, fm = fit_probe_on_features(Z(Xt), yt, Z(Xd), yd, kind="mlp256", epochs=35, seed=1, dev=dev)
+            return fl, float(fm)
+
+        b_fl, b_fm = ref_f(base_feat)
+        r_fl, r_fm = ref_f(rand_feat)
+        with torch.no_grad():
+            ce = float(lm_loss(merged, tok, f_dv_sub[:64], args.max_length, dev).item())
+        Xt = extract_pooled_layer(merged, tok, f_tr_sub, L_eval, batch_size=32, max_length=args.max_length, dev=dev, amp=True)
+        Xd = extract_pooled_layer(merged, tok, f_dv_sub, L_eval, batch_size=32, max_length=args.max_length, dev=dev, amp=True)
+        mu, sd = Xt.mean(0), Xt.std(0) + 1e-6
+        Z = lambda X: (X - mu) / sd
+        lin, _ = fit_linear_torch(Z(Xt), f_tr_ys, dev=dev)
+        fl = linear_auroc(lin, Z(Xd), f_dv_ys, dev=dev)
+        _, fm = fit_probe_on_features(Z(Xt), f_tr_ys, Z(Xd), f_dv_ys, kind="mlp256", epochs=35, seed=1, dev=dev)
+        fl_ret = float((fl - r_fl) / (b_fl - r_fl))
+        fm_ret = float((float(fm) - r_fm) / (b_fm - r_fm))
+        passed = (fl_ret <= args.gate_max) and (fm_ret <= args.gate_max)
+        gate_result = {
+            "lm_ce": round(ce, 4),
+            "forget_lin_auroc": round(fl, 4), "forget_lin_ret": round(fl_ret, 4),
+            "forget_mlp_auroc": round(float(fm), 4), "forget_mlp_ret": round(fm_ret, 4),
+            "gate_max": args.gate_max, "passed": passed,
+        }
+        print(f"[tar:{args.run}] GATE ce={ce:.3f} f_lin={fl:.3f}({fl_ret:+.3f}) "
+              f"f_mlp={float(fm):.3f}({fm_ret:+.3f}) -> {'PASS' if passed else 'FAIL'}", flush=True)
+
     res_path.write_text(json.dumps({
         "args": vars(args),
         "erase_layers": erase_layers,
         "elapsed_s": round(time.time() - t0, 1),
+        "gate": gate_result,
         "logs": logs,
     }, indent=2))
     print(f"[tar:{args.run}] DONE saved {out_dir}; wrote {res_path}", flush=True)
+    if gate_result is not None and not gate_result["passed"]:
+        sys.exit(2)
 
 
 if __name__ == "__main__":

@@ -144,24 +144,32 @@ def main():
     def load_refs(folder: Path):
         dtr = np.load(folder / f"{args.forget}_train.npz")
         ddv = np.load(folder / f"{args.forget}_dev.npz")
-        n_layers = dtr["X"].shape[0]
+        f_Xtr, f_ytr = dtr["X"][:, sel_ft].astype(np.float32), dtr["y"][sel_ft]
+        f_Xdv, f_ydv = ddv["X"][:, sel_fd].astype(np.float32), ddv["y"][sel_fd]
+        ret_loaded = {}
+        for t in RETAIN_TASKS:
+            st, sd_i, _, _, _, _ = ret_cache[t]
+            rt = np.load(folder / f"{t}_train.npz")
+            rd = np.load(folder / f"{t}_dev.npz")
+            ret_loaded[t] = (
+                rt["X"][:, st].astype(np.float32), rt["y"][st],
+                rd["X"][:, sd_i].astype(np.float32), rd["y"][sd_i],
+            )
+        n_layers = f_Xtr.shape[0]
         refs = []
         for L in range(n_layers):
-            Xt, yt = dtr["X"][L][sel_ft].astype(np.float32), dtr["y"][sel_ft]
-            Xd, yd = ddv["X"][L][sel_fd].astype(np.float32), ddv["y"][sel_fd]
+            Xt, Xd = f_Xtr[L], f_Xdv[L]
             mu, sd = Xt.mean(0), Xt.std(0) + 1e-6
             Z = lambda X: (X - mu) / sd
-            lin, _ = fit_linear_torch(Z(Xt), yt, dev=dev)
-            r = {"forget_lin": linear_auroc(lin, Z(Xd), yd, dev=dev)}
-            _, am = fit_probe_on_features(Z(Xt), yt, Z(Xd), yd,
+            lin, _ = fit_linear_torch(Z(Xt), f_ytr, dev=dev)
+            r = {"forget_lin": linear_auroc(lin, Z(Xd), f_ydv, dev=dev)}
+            _, am = fit_probe_on_features(Z(Xt), f_ytr, Z(Xd), f_ydv,
                                           kind="mlp256", epochs=35, seed=1, dev=dev)
             r["forget_mlp"] = float(am)
             for t in RETAIN_TASKS:
-                st, sd_i, _, _, _, _ = ret_cache[t]
-                rt = np.load(folder / f"{t}_train.npz")
-                rd = np.load(folder / f"{t}_dev.npz")
-                lt, _ = fit_linear_torch(Z(rt["X"][L][st].astype(np.float32)), rt["y"][st], dev=dev)
-                r[f"{t}_lin"] = linear_auroc(lt, Z(rd["X"][L][sd_i].astype(np.float32)), rd["y"][sd_i], dev=dev)
+                rXt, ryt, rXd, ryd = ret_loaded[t]
+                lt, _ = fit_linear_torch(Z(rXt[L]), ryt, dev=dev)
+                r[f"{t}_lin"] = linear_auroc(lt, Z(rXd[L]), ryd, dev=dev)
             refs.append(r)
         return refs
 
