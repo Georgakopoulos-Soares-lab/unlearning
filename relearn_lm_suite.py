@@ -82,6 +82,7 @@ def main():
     ap.add_argument("--schedule", default="0,10,25,50,100,200,400")
     ap.add_argument("--lr", type=float, default=1e-5)
     ap.add_argument("--batch-size", type=int, default=4)
+    ap.add_argument("--extract-bs", type=int, default=32)
     ap.add_argument("--max-length", type=int, default=1024)
     ap.add_argument("--probe-train", type=int, default=4000)
     ap.add_argument("--probe-eval", type=int, default=1500)
@@ -98,8 +99,10 @@ def main():
     # Probe data (fixed across all arms & checkpoints for exact comparability)
     f_tr_s, f_tr_y = load_task_split(args.forget, "train")
     f_dv_s, f_dv_y = load_task_split(args.forget, "dev")
-    sel_ft = rng.choice(len(f_tr_s), min(args.probe_train, len(f_tr_s)), replace=False)
-    sel_fd = rng.choice(len(f_dv_s), min(args.probe_eval, len(f_dv_s)), replace=False)
+    n_f_ref_t = len(np.load(base_dir / f"{args.forget}_train.npz")["y"])
+    n_f_ref_d = len(np.load(base_dir / f"{args.forget}_dev.npz")["y"])
+    sel_ft = rng.choice(n_f_ref_t, min(args.probe_train, n_f_ref_t), replace=False)
+    sel_fd = rng.choice(n_f_ref_d, min(args.probe_eval, n_f_ref_d), replace=False)
     f_tr_sub = [f_tr_s[i] for i in sel_ft]
     f_tr_ys = f_tr_y[sel_ft]
     f_dv_sub = [f_dv_s[i] for i in sel_fd]
@@ -161,8 +164,8 @@ def main():
         model.eval()
         with torch.no_grad():
             ce = float(lm_loss(model, tok, ce_seqs, args.max_length, dev).item())
-        Xt = extract_pooled_layer(model, tok, f_tr_sub, L, batch_size=32, max_length=args.max_length, dev=dev, amp=True)
-        Xd = extract_pooled_layer(model, tok, f_dv_sub, L, batch_size=32, max_length=args.max_length, dev=dev, amp=True)
+        Xt = extract_pooled_layer(model, tok, f_tr_sub, L, batch_size=args.extract_bs, max_length=args.max_length, dev=dev, amp=True)
+        Xd = extract_pooled_layer(model, tok, f_dv_sub, L, batch_size=args.extract_bs, max_length=args.max_length, dev=dev, amp=True)
         mu, sd = Xt.mean(0), Xt.std(0) + 1e-6
         Z = lambda X: (X - mu) / sd
         lin, _ = fit_linear_torch(Z(Xt), f_tr_ys, dev=dev)
@@ -177,8 +180,8 @@ def main():
         ret_rets = []
         for t in RETAIN_TASKS:
             _, _, rts, rty, rds, rdy = ret_cache[t]
-            Xrt = extract_pooled_layer(model, tok, rts, L, batch_size=32, max_length=args.max_length, dev=dev, amp=True)
-            Xrd = extract_pooled_layer(model, tok, rds, L, batch_size=32, max_length=args.max_length, dev=dev, amp=True)
+            Xrt = extract_pooled_layer(model, tok, rts, L, batch_size=args.extract_bs, max_length=args.max_length, dev=dev, amp=True)
+            Xrd = extract_pooled_layer(model, tok, rds, L, batch_size=args.extract_bs, max_length=args.max_length, dev=dev, amp=True)
             lt, _ = fit_linear_torch(Z(Xrt), rty, dev=dev)
             la = linear_auroc(lt, Z(Xrd), rdy, dev=dev)
             lr_ = rel(la, f"{t}_lin")

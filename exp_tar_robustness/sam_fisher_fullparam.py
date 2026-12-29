@@ -72,6 +72,9 @@ def main():
     ap.add_argument("--orth-retain", action="store_true")
     ap.add_argument("--sam-rho", type=float, default=2e-5)
     ap.add_argument("--sam-norm", default="linf", choices=["linf", "asam", "l2"])
+    ap.add_argument("--grad-checkpoint", action="store_true")
+    ap.add_argument("--cpu-offload-sam", action="store_true",
+                    help="keep SAM grad/delta buffers on CPU (needed for 500M on 16GB VRAM)")
     ap.add_argument("--steps", type=int, default=500)
     ap.add_argument("--bs", type=int, default=16)
     ap.add_argument("--retain-per-task", type=int, default=6)
@@ -160,6 +163,9 @@ def main():
     model = AutoModelForCausalLM.from_pretrained(
         str(init_path), dtype=torch.float32, attn_implementation="sdpa"
     ).to(dev)
+    if args.grad_checkpoint:
+        model.gradient_checkpointing_enable()
+        model.config.use_cache = False
     opt_params = [p for p in model.parameters() if p.requires_grad]
     opt = torch.optim.AdamW(opt_params, lr=args.lr, weight_decay=0.0)
 
@@ -280,14 +286,22 @@ def main():
         f_clean = args.lam_fisher * lf_c + args.lam_lda * ld_c + args.lam_mlp * lm_c
         opt.zero_grad(set_to_none=True)
         f_clean.backward()
-        f_grads = [p.grad.detach().clone() if p.grad is not None else torch.zeros_like(p)
-                   for p in opt_params]
-
-        # Apply worst-case SAM perturbation: theta_adv = theta + delta*
-        deltas = compute_sam_deltas(opt_params, f_grads, args.sam_rho, args.sam_norm)
-        with torch.no_grad():
-            for p, d in zip(opt_params, deltas):
-                p.add_(d)
+        if args.cpu_offload_sam:
+            f_grads = [p.grad.detach().cpu().clone() if p.grad is not None else torch.zeros_like(p, device="cpu")
+                       for p in opt_params]
+            deltas = compute_sam_deltas([p.cpu() for p in opt_params], f_grads, args.sam_rho, args.sam_norm)
+            with torch.no_grad():
+                for p, d in zip(opt_params, deltas):
+                    p.add_(d.to(p.device, dtype=p.dtype))
+            del f_grads
+        else:
+            f_grads = [p.grad.detach().clone() if p.grad is not None else torch.zeros_like(p)
+                       for p in opt_params]
+            deltas = compute_sam_deltas(opt_params, f_grads, args.sam_rho, args.sam_norm)
+            with torch.no_grad():
+                for p, d in zip(opt_params, deltas):
+                    p.add_(d)
+            del f_grads
 
         # SAM Step B: evaluate forget loss at perturbed theta_adv = theta + delta*
         hs_adv = pooled_layers(model, f_seqs, erase_layers, grad=True)
@@ -295,14 +309,19 @@ def main():
         f_adv = args.lam_fisher * lf_a + args.lam_lda * ld_a + args.lam_mlp * lm_a
         opt.zero_grad(set_to_none=True)
         f_adv.backward()
-        adv_grads = [p.grad.detach().clone() if p.grad is not None else torch.zeros_like(p)
-                     for p in opt_params]
-
-        # Restore clean weights theta before retain loss & outer update
-        with torch.no_grad():
-            for p, d in zip(opt_params, deltas):
-                p.sub_(d)
-        del deltas, f_grads
+        if args.cpu_offload_sam:
+            adv_grads = [p.grad.detach().cpu().clone() if p.grad is not None else torch.zeros_like(p, device="cpu")
+                         for p in opt_params]
+            with torch.no_grad():
+                for p, d in zip(opt_params, deltas):
+                    p.sub_(d.to(p.device, dtype=p.dtype))
+        else:
+            adv_grads = [p.grad.detach().clone() if p.grad is not None else torch.zeros_like(p)
+                         for p in opt_params]
+            with torch.no_grad():
+                for p, d in zip(opt_params, deltas):
+                    p.sub_(d)
+        del deltas
 
         # Evaluate retain loss STRICTLY at clean theta (Fan et al. eq.)
         hs_r = pooled_layers(model, r_seqs, [L_main], grad=True)[L_main]
@@ -320,10 +339,11 @@ def main():
         (args.lam_retain * loss_r).backward()
         with torch.no_grad():
             for p, ag in zip(opt_params, adv_grads):
+                ag_dev = ag.to(p.device, dtype=p.dtype) if args.cpu_offload_sam else ag
                 if p.grad is None:
-                    p.grad = ag
+                    p.grad = ag_dev
                 else:
-                    p.grad.add_(ag)
+                    p.grad.add_(ag_dev)
         del adv_grads
 
         torch.nn.utils.clip_grad_norm_(opt_params, 1.0)
@@ -364,8 +384,10 @@ def main():
         print(f"[sam:{args.run}] running 3-metric TWO-STAGE gate...", flush=True)
         f_tr_s, f_tr_y = load_seqs(args.forget, "train")
         f_dv_s, f_dv_y = load_seqs(args.forget, "dev")
-        sel_ft = rng.choice(len(f_tr_s), min(4000, len(f_tr_s)), replace=False)
-        sel_fd = rng.choice(len(f_dv_s), min(1500, len(f_dv_s)), replace=False)
+        n_f_ref_t = len(np.load(base_feat / f"{args.forget}_train.npz")["y"])
+        n_f_ref_d = len(np.load(base_feat / f"{args.forget}_dev.npz")["y"])
+        sel_ft = rng.choice(n_f_ref_t, min(4000, n_f_ref_t), replace=False)
+        sel_fd = rng.choice(n_f_ref_d, min(1500, n_f_ref_d), replace=False)
         f_tr_sub = [f_tr_s[i] for i in sel_ft]
         f_dv_sub = [f_dv_s[i] for i in sel_fd]
         f_tr_ys, f_dv_ys = f_tr_y[sel_ft], f_dv_y[sel_fd]
