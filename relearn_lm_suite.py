@@ -163,7 +163,12 @@ def main():
     def evaluate(step):
         model.eval()
         with torch.no_grad():
-            ce = float(lm_loss(model, tok, ce_seqs, args.max_length, dev).item())
+            ce_num, ce_den = 0.0, 0
+            for i in range(0, len(ce_seqs), args.extract_bs):
+                sub = ce_seqs[i:i + args.extract_bs]
+                ce_num += float(lm_loss(model, tok, sub, args.max_length, dev).item()) * len(sub)
+                ce_den += len(sub)
+            ce = ce_num / max(ce_den, 1)
         Xt = extract_pooled_layer(model, tok, f_tr_sub, L, batch_size=args.extract_bs, max_length=args.max_length, dev=dev, amp=True)
         Xd = extract_pooled_layer(model, tok, f_dv_sub, L, batch_size=args.extract_bs, max_length=args.max_length, dev=dev, amp=True)
         mu, sd = Xt.mean(0), Xt.std(0) + 1e-6

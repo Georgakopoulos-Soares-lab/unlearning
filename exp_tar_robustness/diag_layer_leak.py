@@ -104,6 +104,7 @@ def main():
     ap.add_argument("--ft-steps", type=int, default=10)
     ap.add_argument("--ft-lr", type=float, default=1e-5)
     ap.add_argument("--ft-bs", type=int, default=4)
+    ap.add_argument("--extract-bs", type=int, default=32)
     ap.add_argument("--max-length", type=int, default=1024)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default=None)
@@ -123,8 +124,10 @@ def main():
     # Fixed probe subsamples
     f_tr_s, f_tr_y = load_task_split(args.forget, "train")
     f_dv_s, f_dv_y = load_task_split(args.forget, "dev")
-    sel_ft = rng.choice(len(f_tr_s), min(args.probe_train, len(f_tr_s)), replace=False)
-    sel_fd = rng.choice(len(f_dv_s), min(args.probe_eval, len(f_dv_s)), replace=False)
+    n_f_ref_t = len(np.load(base_dir / f"{args.forget}_train.npz")["y"])
+    n_f_ref_d = len(np.load(base_dir / f"{args.forget}_dev.npz")["y"])
+    sel_ft = rng.choice(n_f_ref_t, min(args.probe_train, n_f_ref_t), replace=False)
+    sel_fd = rng.choice(n_f_ref_d, min(args.probe_eval, n_f_ref_d), replace=False)
     f_tr_sub = [f_tr_s[i] for i in sel_ft]
     f_dv_sub = [f_dv_s[i] for i in sel_fd]
     f_tr_ys, f_dv_ys = f_tr_y[sel_ft], f_dv_y[sel_fd]
@@ -187,15 +190,15 @@ def main():
 
     def probe_current(label):
         print(f"[diag] extracting all layers for {label}...", flush=True)
-        Xft = extract_all_layers(model, tok, f_tr_sub, batch_size=32, max_length=args.max_length, dev=dev)
-        Xfd = extract_all_layers(model, tok, f_dv_sub, batch_size=32, max_length=args.max_length, dev=dev)
+        Xft = extract_all_layers(model, tok, f_tr_sub, batch_size=args.extract_bs, max_length=args.max_length, dev=dev)
+        Xfd = extract_all_layers(model, tok, f_dv_sub, batch_size=args.extract_bs, max_length=args.max_length, dev=dev)
         ret_feats = {}
         for t in RETAIN_TASKS:
             _, _, rts, rty, rds, rdy = ret_cache[t]
             ret_feats[t] = (
-                extract_all_layers(model, tok, rts, batch_size=32, max_length=args.max_length, dev=dev),
+                extract_all_layers(model, tok, rts, batch_size=args.extract_bs, max_length=args.max_length, dev=dev),
                 rty,
-                extract_all_layers(model, tok, rds, batch_size=32, max_length=args.max_length, dev=dev),
+                extract_all_layers(model, tok, rds, batch_size=args.extract_bs, max_length=args.max_length, dev=dev),
                 rdy,
             )
         rows = eval_layers(Xft, f_tr_ys, Xfd, f_dv_ys, ret_feats, base_refs, rand_refs, dev)

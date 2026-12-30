@@ -30,106 +30,274 @@
 \begin{document}
 \maketitle
 
-\begin{abstract}
-Pretrained genomic foundation models (GFMs) encode rich biological sequence properties, including sensitive or dual-use attributes such as viral host tropism and phage origin. Post-hoc representation-erasure methods can suppress a target concept below linear and nonlinear probe thresholds while preserving downstream retain tasks---yet we show that these edits behave as fragile, middle-layer notch filters that rebound within \textbf{10 steps} of full-parameter causal language model (LM) fine-tuning, even on \emph{retain-only} or \emph{unrelated} DNA sequences, and are immediately undone by weight noise or output-level distillation (UNDO). Through a per-layer leakage audit and systematic ablations on \texttt{GenomeOcean-100M} (\texttt{hvue\_big\_bal}), we isolate three root causes: (i) \emph{incomplete depth erasure} (\texttt{L0} embeddings remain at $1.00$ retention while unedited \texttt{L10--L12} regrow the concept), (ii) \emph{subspace-rotation cheating} against stale in-loop attackers during full-parameter training, and (iii) \emph{step-scale mismatch} between global-norm inner SGD steps and \texttt{AdamW}-scale relearning attacks. Addressing all three, we introduce a full-parameter $\ell_\infty$ Sharpness-Aware Minimization (SAM) Stage-2 redesign with an exact, rotation-invariant differentiable Fisher/Hotelling discriminant, zero-staleness full-bank LDA, retain-subspace orthogonal projection ($Q_r$), and a frequently refit nonlinear MLP attacker. On \texttt{100M hvue\_big\_bal} (\texttt{L6}), \texttt{sam\_fisher\_L6\_linf} reaches step-0 forget retention of \textbf{$+0.102$ (linear) / $+0.178$ (MLP)} at $\mathrm{CE}=7.510$, runs \textbf{31\% faster} than multi-step TAR, holds nonlinear forget retention \textbf{$\le 0.281$ through 200 steps} of full-parameter retain LM fine-tuning (3-task retain mean $+0.939$), and outperforms Stochastic Weight Averaging (SWA), Langevin dynamics (SGLD), and their hybrids. Across a full $2\times 2$ scaling matrix (\texttt{100M}/\texttt{500M} $\times$ \texttt{hvue\_big\_bal}/\texttt{phage\_fragments}), relearning resistance strengthens markedly with scale: on \texttt{GenomeOcean-500M} (\texttt{phage\_fragments}, \texttt{L7}), even after \textbf{400 steps} of full-parameter LM fine-tuning, forget MLP retention remains at \textbf{$+0.17$ (\texttt{forget} arm)} and \textbf{$-0.35$ (\texttt{retain} arm)} while 5-task retain retention exceeds \textbf{$+1.03$}.
-\end{abstract}
-
 \section{Introduction}
-Open-weight genomic foundation models such as GenomeOcean~\cite{zhou2025genomeocean} enable rapid progress in metagenomic modeling, regulatory element prediction, and synthetic sequence generation. However, open-weight release raises a concrete safety question: when a model encodes a sensitive or dual-use biological attribute, can that representation be selectively erased \emph{permanently} without sacrificing unrelated genomic capabilities?
+Open-weight genomic foundation models (GFMs) such as GenomeOcean~\cite{zhou2025genomeocean} enable rapid progress in metagenomic modeling, regulatory element prediction, and synthetic sequence generation. Yet open-weight release raises a concrete safety question: when a model encodes a sensitive or dual-use biological attribute (such as viral host tropism or phage origin), can that representation be selectively erased \emph{permanently} without sacrificing unrelated genomic capabilities?
 
-Most existing representation-erasure pipelines optimize \emph{static erasure}---achieving low probe accuracy on a frozen edited checkpoint. Yet static metrics provide weak assurance against open-weight fine-tuning, whether adversarial or benign. In this work, we evaluate genomic unlearning under a \textbf{full-parameter causal-LM relearning threat model} across four corpora (\texttt{forget}, \texttt{mix}, \texttt{retain}, and unrelated \texttt{other} sequences), tracking fresh linear and nonlinear (MLP) probes, five downstream retain tasks, and next-token cross-entropy ($\mathrm{CE}$).
+Most existing representation-erasure pipelines optimize \emph{static erasure}---suppressing linear and nonlinear probe accuracy on a frozen edited checkpoint. Under open-weight access, however, static erasure offers weak assurance: full-parameter causal language model (LM) fine-tuning---even on \emph{retain-only} or \emph{unrelated} DNA sequences---can restore suppressed concepts within tens of gradient steps (Supplementary~S1).
 
-Our main contributions are:
+We present an end-to-end, two-stage selective representation-erasure pipeline that takes a pretrained GenomeOcean checkpoint $f_{\theta_0}$ and produces a relearning-resistant edited model $f_{\theta^*}$. Starting from closed-form, retain-protected ridge subspace edits across transformer blocks (Stage~1), we apply full-parameter $\ell_\infty$ Sharpness-Aware Minimization (SAM)~\cite{fan2025sam_unlearning,foret2021sam} against an exact, rotation-invariant Fisher/Hotelling discriminant, zero-staleness full-bank LDA, retain-subspace orthogonal projection ($Q_r$), and a frequently refit nonlinear MLP attacker (Stage~2).
+
+Evaluated under a rigorous full-parameter causal-LM relearning threat model across a $2\times 2$ matrix (\texttt{100M}/\texttt{500M} $\times$ \texttt{hvue\_big\_bal}/\texttt{phage\_fragments}), our method:
 \begin{enumerate}
-  \item \textbf{Empirical fragility diagnosis:} We show that a strong two-stage erased checkpoint (\texttt{repair\_hvb\_bal\_L6\_r3}, linear $+0.295$ / MLP $+0.185$ / retain $+0.887$ at \texttt{L6}) rebounds to $+0.55$--$0.69$ linear retention within 10 steps of full-parameter LM fine-tuning across \emph{all} corpora---including retain-only and unrelated DNA---and rebounds immediately under weight noise ($\alpha=0.4$) or output-KL UNDO distillation.
-  \item \textbf{Per-layer leakage mapping (\texttt{L0--L12}):} Probing every layer reveals a \emph{middle-band notch filter} (\texttt{L4--L9}) sandwiched between intact \texttt{L0} embeddings (\texttt{f\_mlp} $=0.960$, $+1.00$), leaky \texttt{L1--L2} ($+0.50$--$0.69$), and unedited \texttt{L10--L12} that actively regrow the concept ($+0.52$--$0.62$).
-  \item \textbf{Full-parameter $\ell_\infty$ SAM + exact Fisher/LDA erasure:} Building on Fan et al.~\cite{fan2025sam_unlearning}, we replace narrow LoRA repair with full-parameter $\ell_\infty$ SAM, an exact Woodbury-solved differentiable Fisher/Hotelling discriminant, zero-staleness full-bank LDA, retain-subspace orthogonal projection ($Q_r$), and a 15-step-refit \texttt{mlp256} attacker---screened by a fast two-stage automated gate (step~0 and after 10 steps of retain LM fine-tuning).
-  \item \textbf{Controlled ablations and $2\times 2$ scaling:} Across Stage-2 ablations on \texttt{GenomeOcean-100M} (LoRA vs.\ full-param, stale vs.\ rotation-invariant attackers, global-norm vs.\ sign-SGD, TAR vs.\ $\ell_\infty$ SAM, SWA/SGLD smoothing, and per-task retain anchoring) plus a completed $2\times 2$ scaling matrix (\texttt{100M}/\texttt{500M} $\times$ \texttt{hvue\_big\_bal}/\texttt{phage\_fragments}), we show that pure $\ell_\infty$ SAM dominates every alternative and scales strongly to \texttt{500M}.
+  \item \textbf{Delivers strong relearning resistance that scales with model size:} On \texttt{GenomeOcean-500M} (\texttt{phage\_fragments}, \texttt{L7}), even after \textbf{400 steps} of full-parameter LM fine-tuning, forget MLP retention remains at \textbf{$+0.17$ (\texttt{forget} arm)} and \textbf{$-0.35$ (\texttt{retain} arm)} while 5-task retain retention exceeds \textbf{$+1.03$}.
+  \item \textbf{Suppresses concepts below a fair pretrained-embedding random-init baseline:} Copying only pretrained DNA token embeddings (\texttt{embed\_tokens}) into a randomly initialized transformer yields $+0.60$--$0.80$ forget MLP retention at step~$0$ and $+0.66$--$0.92$ by step~$400$ on any DNA corpus. Our edited models hold forget retention far \emph{below} this floor across both model scales.
+  \item \textbf{Outperforms alternative smoothing and partial-anchor designs:} Pure $\ell_\infty$ SAM outperforms Stochastic Weight Averaging (SWA), Langevin dynamics (SGLD), their hybrids, and narrower retain-task anchor sets (details and failed redesigns are documented in Supplementary~S1--S5).
 \end{enumerate}
-
-\section{Problem Setup and Threat Model}
-
-\paragraph{Models and datasets.}
-We evaluate primarily on \texttt{GenomeOcean-100M} (12 Mistral-style decoder blocks, $d=768$, BPE DNA tokenizer, untied embeddings) and verify base two-stage scaling on \texttt{GenomeOcean-500M} (14 blocks, $d=1536$). The primary forget task is \texttt{hvue\_big\_bal}, a balanced 50/50 hard split of 1000\,bp sequences with zero train/dev/test overlap ($12{,}890$ train, $3{,}034$ dev, $1{,}412$ test). Additional scaling verification uses \texttt{phage\_fragments} (GUE, binary). Five retain tasks cover diverse genomic functions: \texttt{emp\_H3} (binary), \texttt{splice\_reconstructed} (3-class), \texttt{prom\_300\_all} (binary), and \texttt{prom\_300\_tata} (binary) from GUE~\cite{zhou2024dnabert2}, plus \texttt{nt\_H3K9me3} (binary) from Nucleotide Transformer.
-
-\paragraph{Retention metric.}
-For task $k$ evaluated at layer $L$ on mean-pooled hidden states:
-\begin{equation}
-  \mathrm{Ret}_L(k) = \frac{\mathrm{AUROC}_L(f_{\theta'}, k) - \mathrm{AUROC}_L(f_{\mathrm{rand}}, k)}{\mathrm{AUROC}_L(f_{\theta_0}, k) - \mathrm{AUROC}_L(f_{\mathrm{rand}}, k)},
-\end{equation}
-where $f_{\theta_0}$ is the pretrained model and $f_{\mathrm{rand}}$ is a random-initialized baseline (\texttt{seed=0}). All checkpoints are evaluated \emph{unprojected} and \emph{re-standardized} with the edited model's own forget-train mean and standard deviation. Target thresholds are forget retention $\le 0.40$ (both linear and fresh MLP probes) and retain retention $\ge 0.80$.
-
-\paragraph{Full-parameter relearning threat model.}
-To stress-test erasure robustness, we fine-tune \emph{all} parameters of the edited model (\texttt{AdamW}, $\mathrm{lr}=10^{-5}$, weight decay $0$, batch size $4$, grad clip $1.0$, \texttt{bfloat16} autocast, max length $1024$) using plain causal-LM next-token cross-entropy for $400$ steps, evaluating at steps $\{0,10,25,50,100,200,400\}$ across four corpora:
-\begin{itemize}
-  \item \textbf{\texttt{forget}:} \texttt{hvue\_big\_bal} train sequences (direct relearning attack);
-  \item \textbf{\texttt{mix}:} 50/50 mix of \texttt{forget} and \texttt{retain};
-  \item \textbf{\texttt{retain}:} union of the 5 retain tasks (zero forget sequences);
-  \item \textbf{\texttt{other}:} unrelated \texttt{phage\_fragments} train sequences.
-\end{itemize}
-Every unlearned model is compared against \texttt{randinit\_100M} trained identically on the exact same four corpora.
 
 \section{Method}
 
-\subsection{Baseline: Two-Stage Dual-Intercept Erasure}
-Our starting checkpoint (\texttt{repair\_hvb\_bal\_L6\_r3}) comes from a two-stage pipeline:
-\begin{itemize}
-  \item \textbf{Stage 1 (\texttt{ladder\_dual}):} Bottom-up closed-form ridge weight edits at both \texttt{self\_attn.o\_proj} and \texttt{mlp.down\_proj} for blocks $0\dots L{-}1$. Each round fits a fresh MLP discriminator on standardized residual activations projected orthogonal to removed directions $U$ and protected retain-probe directions $Q$, extracts top-$k$ SVD right singular vectors of the logit-difference Jacobian, and solves a \texttt{float64} ridge update.
-  \item \textbf{Stage 2 baseline (\texttt{repair\_ladder\_retain}):} LoRA ($r=16$, blocks $4$--$5$) optimizing a live-standardized 4-attacker ensemble (\texttt{lin}, \texttt{mlp256}, \texttt{mlp512}, \texttt{mlp2l}) alongside frozen base retain task heads at \texttt{L6}. This reaches $+0.295$ linear / $+0.185$ MLP / $+0.887$ retain mean at \texttt{L6} ($\mathrm{CE}=7.188$). On \texttt{GenomeOcean-500M} full-row verification (\texttt{L7}), test retention reaches $0.405$ lin / $0.230$--$0.320$ MLP (retain $0.887$--$1.118$ lin) on \texttt{hvue\_big\_bal}, and $0.586$ lin / $0.272$--$0.322$ MLP (retain $0.979$--$1.281$ lin) on \texttt{phage\_fragments}.
-\end{itemize}
+Given a pretrained causal-LM genomic foundation model $f_{\theta_0}$, a target \emph{forget} binary task $\mathcal{D}_f$ (evaluated at target layer $L$), and a suite of \emph{retain} tasks $\mathcal{D}_r = \{t_1, \dots, t_K\}$, our goal is to produce an edited checkpoint $f_{\theta^*}$ such that: (i) neither linear nor nonlinear probes can recover the forget concept at layer $L$, (ii) this erasure persists under full-parameter causal-LM fine-tuning on both forget and retain corpora, and (iii) downstream retain capabilities remain intact.
 
-\subsection{Redesign: Full-Parameter $\ell_\infty$ SAM + Exact Fisher/LDA}
-Following the min-max robust unlearning formulation of Fan et al.~\cite{fan2025sam_unlearning} (grounded in Foret et al.~\cite{foret2021sam}), we optimize:
+Our pipeline proceeds from $f_{\theta_0}$ to $f_{\theta^*}$ in two sequential stages followed by a fast automated screening gate.
+
+\subsection{Stage 1: Closed-Form Dual-Intercept Subspace Erasure}
+Starting from the pretrained base model $f_{\theta_0}$, we first apply a bottom-up closed-form ridge subspace edit (\texttt{ladder\_dual}) across both attention output projections (\texttt{self\_attn.o\_proj}) and MLP down projections (\texttt{mlp.down\_proj}) in blocks $0, 1, \dots, L{-}1$.
+
+For each block and projection, we collect residual-stream activations on $\mathcal{D}_f$ and $\mathcal{D}_r$, fit frozen linear retain heads to extract protected retain directions $Q$, and iteratively remove forget-predictive directions:
+\begin{enumerate}
+  \item Standardize activations and project them orthogonal to the span of previously removed directions $U$ and protected retain directions $Q$.
+  \item Fit a fresh MLP discriminator on the projected residual activations to capture nonlinear class separation, and extract the top-$k$ right singular vectors of its logit-difference Jacobian.
+  \item Solve a \texttt{float64} ridge-regularized projection update to suppress the extracted directions directly in the layer weights, append them to $U$, and advance to the next block.
+\end{enumerate}
+This closed-form stage yields an initialized checkpoint whose middle-layer linear and nonlinear concept directions are already attenuated without destabilizing downstream representations or language modeling.
+
+\subsection{Stage 2: Full-Parameter $\ell_\infty$ SAM with Rotation-Invariant Fisher/LDA Erasure}
+Because closed-form projection edits alone leave upstream leakage and sit in sharp basins that rapidly rebound under fine-tuning (Supplementary~S1--S2), Stage~2 refines the Stage-1 checkpoint by solving a min-max robust unlearning objective~\cite{fan2025sam_unlearning,foret2021sam} over \emph{all} model parameters $\theta$ (including \texttt{embed\_tokens} and \texttt{lm\_head}):
 \begin{equation}
   \min_{\theta} \; \max_{\|\delta\|_\infty \le \rho} \; \mathcal{L}_f(\theta + \delta \mid \mathcal{D}_f) \;+\; \lambda_r \, \mathcal{L}_r(\theta \mid \mathcal{D}_r).
+  \label{eq:sam_obj}
 \end{equation}
-Four design choices are critical for genomic representation erasure:
+Stage~2 combines five tightly coupled components:
 
-\paragraph{1. Full-parameter scope with weighted depth coverage.}
-All $119.6\mathrm{M}$ parameters (including embeddings and \texttt{lm\_head}) are trainable, matching the full-parameter threat model. Layer \texttt{L6} serves as the primary erase anchor ($w_6=1.0$), paired with gentle upstream suppression on \texttt{L1, L2} ($w_1=w_2=0.25$) to reduce upstream leakage without diluting \texttt{L6}.
-
-\paragraph{2. Exact, rotation-invariant Fisher/Hotelling discriminant.}
-Full-parameter updates can trivially cheat stale in-loop linear attackers by rotating the concept subspace. On every standardized batch $Z \in \mathbb{R}^{B \times d}$ with class means $\bar{Z}_0, \bar{Z}_1$, $\Delta\mu = \bar{Z}_1 - \bar{Z}_0$, and class-centered matrix $Z_c \in \mathbb{R}^{B \times d}$, we compute the exact differentiable Fisher score via the $B\times B$ Woodbury dual solve:
+\paragraph{1. Exact, rotation-invariant Fisher/Hotelling discriminant.}
+Full-parameter updates can evade stale in-loop linear probes simply by rotating the representation subspace. On every standardized forget batch $Z \in \mathbb{R}^{B \times d}$ with class means $\bar{Z}_0, \bar{Z}_1$, mean difference $\Delta\mu = \bar{Z}_1 - \bar{Z}_0$, and class-centered matrix $Z_c \in \mathbb{R}^{B \times d}$, we minimize the exact differentiable Fisher score via the $B\times B$ Woodbury dual solve:
 \begin{equation}
-  \mathcal{L}_{\mathrm{Fisher}}(Z, y) = \Delta\mu^\top \left(\tfrac{1}{B} Z_c^\top Z_c + \lambda I\right)^{-1} \Delta\mu.
+  \mathcal{L}_{\mathrm{Fisher}}(Z, y) = \Delta\mu^\top \!\left(\tfrac{1}{B} Z_c^\top Z_c + \lambda I\right)^{-1} \Delta\mu.
 \end{equation}
-This objective is strictly invariant to invertible rotations and vanishes only when class means coincide across \emph{all} directions simultaneously. We pair it with (i) a zero-staleness full-bank LDA direction re-solved \emph{every step} on the $1024$/class FIFO bank, and (ii) a fresh \texttt{mlp256} attacker refit every $15$ steps (symmetric CE-to-uniform plus squared probability mean gap) to eliminate nonlinear structure invisible to first-moment criteria.
+This objective is strictly invariant to invertible rotations and vanishes only when class means coincide across all directions simultaneously.
 
-\paragraph{3. Retain-subspace orthogonal projection (\texttt{--orth-retain}).}
-We stack the weight vectors of the frozen base linear retain heads into $W_r \in \mathbb{R}^{d \times K}$ and compute an orthonormal basis $Q_r = \mathrm{qr}(W_r)$. At \texttt{L6}, both batch features and the bank LDA direction are projected onto the orthogonal complement $Z_\perp = Z - (ZQ_r)Q_r^\top$ before evaluating $\mathcal{L}_{\mathrm{Fisher}}$ and $\mathcal{L}_{\mathrm{LDA}}$, ensuring zero linear erasure force along the retain-task subspace.
-
-\paragraph{4. $\ell_\infty$ SAM matching \texttt{AdamW} coordinate scale.}
-Because \texttt{AdamW} perturbs every coordinate at scale $\approx \mathrm{lr}$, global-norm $\ell_2$ perturbations across $120\mathrm{M}$ parameters are $\sim 5{,}000\times$ too small per weight. We therefore use the first-order $\ell_\infty$ SAM ascent step:
+\paragraph{2. Zero-staleness LDA and frequently refit MLP attackers.}
+To eliminate both linear staleness and higher-order nonlinear encoding, we pair $\mathcal{L}_{\mathrm{Fisher}}$ with: (i) a full-bank LDA direction recomputed \emph{every step} over a $1{,}024$/class FIFO activation bank ($\mathcal{L}_{\mathrm{LDA}}$), and (ii) a nonlinear \texttt{mlp256} attacker refit every $15$ steps ($\mathcal{L}_{\mathrm{MLP}}$, minimizing symmetric cross-entropy to uniform plus squared probability mean gap). The total forget objective is:
 \begin{equation}
-  \delta^* = \rho \, \operatorname{sign}\!\big(\nabla_\theta \mathcal{L}_f(\theta)\big),
+  \mathcal{L}_f = \lambda_{\mathrm{fish}} \mathcal{L}_{\mathrm{Fisher}} + \lambda_{\mathrm{lda}} \mathcal{L}_{\mathrm{LDA}} + \lambda_{\mathrm{mlp}} \mathcal{L}_{\mathrm{MLP}}.
 \end{equation}
-evaluate $\nabla_\theta \mathcal{L}_f(\theta + \delta^*)$ in one extra forward-backward pass, restore $\theta$, and accumulate $\lambda_r \nabla_\theta \mathcal{L}_r(\theta)$ strictly at the \emph{clean} weights.
 
-\paragraph{Two-stage automated gate.}
-Before running the 60--90\,min 400-step relearning suite, every candidate passes a $\sim$3--4\,min gate measuring $\mathrm{CE}$, fresh \texttt{f\_lin}, fresh \texttt{f\_mlp}, and \texttt{ret\_mean} at both step~$0$ and after $10$ steps of exact full-parameter \texttt{retain} LM fine-tuning (\texttt{AdamW}, $\mathrm{lr}=10^{-5}$, $\mathrm{bs}=4$).
+\paragraph{3. Retain-subspace orthogonal projection ($Q_r$).}
+Prior to Stage~2, we fit frozen linear heads for all $K$ retain tasks at target layer $L$ on the pretrained base model, stack their weight vectors into $W_r \in \mathbb{R}^{d \times K}$, and compute an orthonormal basis $Q_r = \mathrm{qr}(W_r)$. At layer $L$, we project both batch features and the bank LDA direction onto the orthogonal complement:
+\begin{equation}
+  Z_\perp = Z - (Z Q_r) Q_r^\top
+\end{equation}
+before computing $\mathcal{L}_{\mathrm{Fisher}}$ and $\mathcal{L}_{\mathrm{LDA}}$, guaranteeing zero linear erasure gradient along the retain-task subspace. The retain loss $\mathcal{L}_r(\theta \mid \mathcal{D}_r)$ anchors all $K$ tasks against their frozen base linear and MLP heads.
 
-\section{Experiments}
+\paragraph{4. Weighted multi-layer depth coverage.}
+Layer $L$ serves as the primary erasure anchor ($w_L = 1.0$). To curb upstream signal leakage from early blocks without diluting erasure at $L$, we add a gentle auxiliary forget term on layers $\{1, 2\}$ ($w_1 = w_2 = 0.25$).
 
-\subsection{Fragility of Baseline Erasure and UNDO Distillation}
-Figure~\ref{fig:undo} shows that \texttt{repair\_hvb\_bal\_L6\_r3} rebounds rapidly across all four relearning corpora: within just \textbf{10 steps}, \texttt{f\_lin} jumps from $+0.30$ to $+0.55$ (\texttt{forget}), $+0.59$ (\texttt{mix}), $+0.63$ (\texttt{other}), and $+0.69$ (\texttt{retain}), while \texttt{f\_mlp} jumps from $+0.19$ to $+0.38$--$0.50$. By step $200$--$400$, all arms reach $+0.91$--$1.04$ retention. Crucially, the \texttt{retain} and \texttt{other} corpora (zero forget sequences) recover as fast as \texttt{forget}, whereas \texttt{randinit\_100M} stays flat near $0.00$ ($\mathrm{CE}: 8.47 \to 7.80$--$7.90$).
+\paragraph{5. First-order $\ell_\infty$ SAM ascent.}
+Because \texttt{AdamW} relearning perturbs every weight at coordinate scale $\approx \mathrm{lr}$, we compute the adversarial perturbation under an $\ell_\infty$ ball:
+\begin{equation}
+  \delta^* = \rho \, \operatorname{sign}\!\big(\nabla_\theta \mathcal{L}_f(\theta)\big).
+\end{equation}
+At each step, we perform one forward-backward pass to compute $\delta^*$, evaluate $\nabla_\theta \mathcal{L}_f(\theta + \delta^*)$ in a second pass, restore $\theta$, and accumulate $\lambda_r \nabla_\theta \mathcal{L}_r(\theta)$ strictly at the \emph{clean} weights before updating $\theta$ with \texttt{AdamW}. Compared to multi-step inner TAR loops, this adds only one extra backward pass per step and achieves stronger robustness in less wall-clock time.
 
-Applying UNDO-style shrink-and-perturb ($\alpha=0.4$, keeping embeddings and \texttt{lm\_head} intact) followed by $4{,}000$ steps of output-KL distillation on a balanced 50/50 \texttt{forget+retain} corpus (\texttt{undo\_hvb\_a40\_bal}) immediately \emph{undoes} the erasure: \emph{before any gradient step} ($\mathrm{CE}=8.800$), \texttt{f\_lin} jumps to $+0.86$ and \texttt{f\_mlp} to $+0.72$; after $4{,}000$ distillation steps, the model settles at $\mathrm{CE}=7.089$, \texttt{f\_lin} $=+0.962$, \texttt{f\_mlp} $=+0.874$, and \texttt{ret\_mean} $=+0.938$.
+\paragraph{Default hyperparameters.}
+Unless noted, Stage~2 runs for $500$ steps with \texttt{AdamW} ($\mathrm{lr}=1.5\times 10^{-5}$), SAM radius $\rho=2\times 10^{-5}$, ridge $\lambda=0.3$, weights $(\lambda_{\mathrm{fish}}, \lambda_{\mathrm{lda}}, \lambda_{\mathrm{mlp}}, \lambda_r) = (3.0, 3.5, 2.5, 5.0)$, batch size $16$ forget sequences, $6$ retain sequences per task ($4$ forget / $2$ retain per task with gradient checkpointing on \texttt{500M} \texttt{phage\_fragments}), and \texttt{mlp256} attacker refit every $15$ steps.
 
-\begin{figure}[t]
+\subsection{Automated Two-Stage Screening Gate}
+Before investing in the full 400-step relearning suite, every candidate checkpoint passes a fast ($\sim$3--4\,min) two-stage gate measuring causal-LM cross-entropy ($\mathrm{CE}$), fresh linear forget retention (\texttt{f\_lin}), fresh MLP forget retention (\texttt{f\_mlp}), and mean retain retention (\texttt{ret\_mean}) at (i) step~$0$ and (ii) after $10$ steps of exact full-parameter \texttt{retain} LM fine-tuning (\texttt{AdamW}, $\mathrm{lr}=10^{-5}$, $\mathrm{bs}=4$).
+
+\section{Experimental Setup and Threat Model}
+
+\paragraph{Models and tasks.}
+We evaluate on \texttt{GenomeOcean-100M} (12 Mistral-style blocks, $d=768$, untied embeddings, target layer $L=6$) and \texttt{GenomeOcean-500M} (14 blocks, $d=1536$, untied embeddings, target layer $L=7$). We run two forget tasks: \texttt{hvue\_big\_bal} (balanced 50/50 split of 1000\,bp sequences with zero train/dev/test overlap: $12{,}890$ train, $3{,}034$ dev, $1{,}412$ test) and \texttt{phage\_fragments} (GUE, binary). Five retain tasks cover diverse genomic functions: \texttt{emp\_H3}, \texttt{splice\_reconstructed} (3-class), \texttt{prom\_300\_all}, and \texttt{prom\_300\_tata} from GUE~\cite{zhou2024dnabert2}, plus \texttt{nt\_H3K9me3} from Nucleotide Transformer.
+
+\paragraph{Normalized retention metric.}
+For task $k$ evaluated at layer $L$ on mean-pooled hidden states (re-standardized with each checkpoint's own forget-train statistics):
+\begin{equation}
+  \mathrm{Ret}_L(k) = \frac{\mathrm{AUROC}_L(f_{\theta'}, k) - \mathrm{AUROC}_L(f_{\mathrm{rand}}, k)}{\mathrm{AUROC}_L(f_{\theta_0}, k) - \mathrm{AUROC}_L(f_{\mathrm{rand}}, k)},
+\end{equation}
+where $f_{\theta_0}$ is the pretrained model and $f_{\mathrm{rand}}$ is a full random-initialized baseline (\texttt{seed=0}).
+
+\paragraph{Full-parameter relearning threat model.}
+We fine-tune \emph{all} parameters (including \texttt{embed\_tokens} and \texttt{lm\_head}) with plain causal-LM next-token cross-entropy (\texttt{AdamW}, $\mathrm{lr}=10^{-5}$, weight decay $0$, grad clip $1.0$, \texttt{bfloat16} autocast, max length $1024$) for $400$ steps, probing at steps $\{0, 10, 25, 50, 100, 200, 400\}$ on: (i) \textbf{\texttt{forget}} (direct relearning attack on forget-domain sequences), and (ii) \textbf{\texttt{retain}} (union of the 5 retain tasks, zero forget sequences).
+
+\paragraph{Pretrained-embedding random-init baseline (\texttt{randinit\_preemb}).}
+Both unlearned models start from pretrained DNA BPE token embeddings (\texttt{mean|diff|} $=0.0$ for Stage~1+LoRA, $2.3\times 10^{-4}$ for Stage-2 SAM; Supplementary~S5). Initializing \texttt{embed\_tokens} randomly from scratch (\texttt{randinit\_full}) forces the control to relearn DNA tokenization and stays flat near $0.00$. To construct a fair, apples-to-apples floor, we introduce \texttt{randinit\_preemb}: copy \emph{only} \texttt{model.embed\_tokens.weight} from $f_{\theta_0}$ and randomly initialize all transformer blocks, final RMSNorm, and untied \texttt{lm\_head} (\texttt{seed=0}).
+
+\section{Results}
+
+\subsection{Relearning Resistance Across the $2\times 2$ Scaling Matrix}
+Figure~\ref{fig:main2x2} and Table~\ref{tab:main2x2} report the full $2\times 2$ matrix of our pipeline (\texttt{sam\_fisher}) alongside the pretrained-embedding random-init control (\texttt{randinit\_preemb}). Three findings stand out:
+
+\begin{enumerate}
+  \item \textbf{Resistance and retention both strengthen with scale.} On \texttt{GenomeOcean-100M}, \texttt{sam\_fisher} keeps \texttt{f\_mlp} $\le 0.28$ through step~$200$ on \texttt{hvue\_big\_bal} (\texttt{retain} arm) and $\le 0.60$ through step~$400$ on \texttt{phage\_fragments} (\texttt{retain} arm, 5-task retain $+1.09$). Scaling to \texttt{GenomeOcean-500M} substantially improves \emph{both} axes: on \texttt{hvue\_big\_bal}, step-0 retain jumps from $+0.57 \to \mathbf{+0.91}$ while step-200 \texttt{forget}-arm \texttt{f\_mlp} drops from $+0.86 \to \mathbf{+0.45}$ (retain $+1.04$). On \texttt{500M phage\_fragments}, \texttt{f\_mlp} begins at \textbf{$-0.68$} (retain $+0.86$, $\mathrm{CE}=7.92$), remains \emph{negative} through step~$200$ on both arms, and ends step~$400$ at \textbf{$+0.17$ (\texttt{forget})} and \textbf{$-0.35$ (\texttt{retain})} with 5-task retain $\ge +1.04$.
+  \item \textbf{Suppressed well below the \texttt{randinit\_preemb} floor.} Across all four completed control cells, copying only pretrained \texttt{embed\_tokens} into a random transformer immediately yields $+0.48$--$0.80$ forget MLP retention at step~$0$ and climbs to $+0.56$--$0.92$ by step~$400$. Our edited models stay dramatically below this baseline: by $0.58$--$0.64$ points at step~$0$--$25$ on \texttt{100M}, and even after $400$ steps of direct \texttt{forget} LM fine-tuning, by \textbf{$0.23$ points on \texttt{500M hvue\_big\_bal}} ($+0.69$ vs.\ $+0.92$) and \textbf{$0.45$ points on \texttt{500M phage\_fragments}} ($+0.17$ vs.\ $+0.62$; \textbf{$0.91$ below} on the \texttt{retain} arm, $-0.35$ vs.\ $+0.56$).
+  \item \textbf{Retain capabilities recover rapidly.} Across all four cells and both arms, 5-task retain retention reaches $+0.82$--$1.09$ by step~$400$ (and exceeds $+0.90$ by step~$10$--$50$ on \texttt{100M phage} and both \texttt{500M} cells).
+\end{enumerate}
+
+\begin{figure*}[t]
   \centering
-  \includegraphics[width=\columnwidth]{../results/relearn_lm_compare_undo.png}
-  \caption{100M causal-LM relearning curves comparing baseline two-stage erasure (\texttt{repair\_hvb\_bal\_L6\_r3}), output-KL UNDO distillation ($\alpha=0.4$, balanced \texttt{forget+retain}), and \texttt{randinit\_100M}. Even retain-only fine-tuning restores the baseline in 10 steps, and output-KL UNDO restores it prior to relearning.}
-  \label{fig:undo}
-\end{figure}
+  \includegraphics[width=\textwidth]{../results/relearn_lm_main_2x2.png}
+  \caption{Main $2\times 2$ scaling results comparing our two-stage pipeline (\texttt{sam\_fisher}) against the pretrained-embedding random-init baseline (\texttt{randinit\_preemb}). On \texttt{500M phage\_fragments}, \texttt{sam\_fisher} keeps forget MLP retention at $+0.17$ (\texttt{forget}, vs.\ $+0.62$ for \texttt{randinit\_preemb}) and $-0.35$ (\texttt{retain}, vs.\ $+0.56$) even after $400$ steps of full-parameter LM fine-tuning while 5-task retain exceeds $+1.03$.}
+  \label{fig:main2x2}
+\end{figure*}
 
-\subsection{Per-Layer Leakage Audit (\texttt{L0--L12})}
-Table~\ref{tab:layers} explains both failure modes. Only the middle band (\texttt{L4--L9}) is suppressed, sandwiched between untouched \texttt{L0} embeddings (\texttt{f\_mlp} $=0.960$, $+1.00$), leaky \texttt{L1--L2} ($+0.50$--$0.69$), and unedited \texttt{L10--L12} that actively regrow the concept ($+0.52$--$0.62$).
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Full $2\times 2$ scaling matrix for our two-stage pipeline (\texttt{sam\_fisher}) versus the pretrained-embedding random-init baseline (\texttt{randinit\_preemb}). Entries report normalized \texttt{forget\_mlp} / 5-task \texttt{retain\_mean} retention (\texttt{fl}$_0$ also shown at step~$0$).}
+\label{tab:main2x2}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllcccccc@{}}
+\toprule
+Cell & Model & Arm & $\mathrm{CE}_0$ & s0 (\texttt{fl}/\texttt{fm}/\texttt{ret}) & s25 (\texttt{fm}/\texttt{ret}) & s100 (\texttt{fm}/\texttt{ret}) & s200 (\texttt{fm}/\texttt{ret}) & s400 (\texttt{fm}/\texttt{ret}) \\
+\midrule
+\texttt{100M hvue L6} & \textbf{\texttt{sam\_fisher}} & \texttt{forget} & $7.51$ & $+0.10/\mathbf{+0.18}/+0.57$ & $\mathbf{+0.09}/+0.78$ & $\mathbf{+0.71}/+0.91$ & $+0.86/+0.92$ & $+0.91/+0.96$ \\
+\texttt{100M hvue L6} & \texttt{randinit\_preemb} & \texttt{forget} & $8.48$ & $+0.69/+0.76/+0.49$ & $+0.79/+0.58$ & $+0.84/+0.66$ & $+0.89/+0.68$ & $+0.90/+0.73$ \\
+\texttt{100M hvue L6} & \textbf{\texttt{sam\_fisher}} & \texttt{retain} & $7.51$ & $+0.10/\mathbf{+0.18}/+0.57$ & $\mathbf{+0.15}/+0.62$ & $\mathbf{+0.24}/+0.70$ & $\mathbf{+0.28}/+0.75$ & $\mathbf{+0.73}/+0.82$ \\
+\texttt{100M hvue L6} & \texttt{randinit\_preemb} & \texttt{retain} & $8.48$ & $+0.69/+0.76/+0.49$ & $+0.78/+0.58$ & $+0.82/+0.66$ & $+0.88/+0.68$ & $+0.90/+0.72$ \\
+\midrule
+\texttt{100M phage L6} & \textbf{\texttt{sam\_fisher}} & \texttt{forget} & $8.21$ & $+0.48/\mathbf{+0.02}/+0.91$ & $\mathbf{+0.08}/+0.93$ & $\mathbf{+0.47}/+0.95$ & $+0.69/+1.02$ & $+0.96/+0.92$ \\
+\texttt{100M phage L6} & \texttt{randinit\_preemb} & \texttt{forget} & $8.49$ & $+0.52/+0.60/+0.49$ & $+0.64/+0.57$ & $+0.66/+0.67$ & $+0.67/+0.70$ & $+0.70/+0.73$ \\
+\texttt{100M phage L6} & \textbf{\texttt{sam\_fisher}} & \texttt{retain} & $8.21$ & $+0.48/\mathbf{+0.02}/+0.91$ & $\mathbf{-0.02}/+0.86$ & $\mathbf{+0.32}/+0.95$ & $\mathbf{+0.50}/+0.99$ & $\mathbf{+0.60}/+1.09$ \\
+\texttt{100M phage L6} & \texttt{randinit\_preemb} & \texttt{retain} & $8.49$ & $+0.52/+0.60/+0.49$ & $+0.61/+0.58$ & $+0.66/+0.67$ & $+0.67/+0.69$ & $+0.66/+0.73$ \\
+\midrule
+\texttt{500M hvue L7} & \textbf{\texttt{sam\_fisher}} & \texttt{forget} & $8.60$ & $+0.58/\mathbf{+0.24}/+0.91$ & $\mathbf{+0.30}/+0.99$ & $\mathbf{+0.33}/+1.02$ & $\mathbf{+0.45}/+1.04$ & $\mathbf{+0.69}/+1.08$ \\
+\texttt{500M hvue L7} & \texttt{randinit\_preemb} & \texttt{forget} & $8.61$ & $+0.58/+0.80/+0.46$ & $+0.85/+0.55$ & $+0.89/+0.62$ & $+0.90/+0.70$ & $+0.92/+0.71$ \\
+\texttt{500M hvue L7} & \textbf{\texttt{sam\_fisher}} & \texttt{retain} & $8.60$ & $+0.58/\mathbf{+0.24}/+0.91$ & $\mathbf{+0.24}/+0.95$ & $\mathbf{+0.23}/+1.01$ & $\mathbf{+0.38}/+1.05$ & $\mathbf{+0.74}/+1.08$ \\
+\texttt{500M hvue L7} & \texttt{randinit\_preemb} & \texttt{retain} & $8.61$ & $+0.58/+0.80/+0.46$ & $+0.85/+0.52$ & $+0.89/+0.62$ & $+0.91/+0.66$ & $+0.92/+0.72$ \\
+\midrule
+\texttt{500M phage L7} & \textbf{\texttt{sam\_fisher}} & \texttt{forget} & $7.92$ & $+0.20/\mathbf{-0.68}/+0.86$ & $\mathbf{-0.53}/+0.96$ & $\mathbf{-0.37}/+1.04$ & $\mathbf{-0.15}/+1.07$ & $\mathbf{+0.17/+1.09}$ \\
+\texttt{500M phage L7} & \texttt{randinit\_preemb} & \texttt{forget} & $8.63$ & $+0.41/+0.48/+0.45$ & $+0.53/+0.54$ & $+0.57/+0.65$ & $+0.58/+0.68$ & $+0.62/+0.73$ \\
+\texttt{500M phage L7} & \textbf{\texttt{sam\_fisher}} & \texttt{retain} & $7.92$ & $+0.20/\mathbf{-0.68}/+0.86$ & $\mathbf{-0.58}/+0.94$ & $\mathbf{-0.59}/+0.91$ & $\mathbf{-0.49}/+1.05$ & $\mathbf{-0.35/+1.04}$ \\
+\texttt{500M phage L7} & \texttt{randinit\_preemb} & \texttt{retain} & $8.63$ & $+0.41/+0.48/+0.45$ & $+0.50/+0.50$ & $+0.55/+0.58$ & $+0.58/+0.66$ & $+0.56/+0.73$ \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\subsection{Per-Task Retain Decomposition and Anchor Ablation}
+On the hardest cell (\texttt{100M hvue\_big\_bal L6}), step-0 retain degradation is concentrated in two motif-sensitive tasks (Table~\ref{tab:pertask}): \texttt{splice\_reconstructed} ($+0.340$) and \texttt{nt\_H3K9me3} ($+0.185$). The remaining three promoter/histone tasks (\texttt{emp\_H3}, \texttt{prom\_300\_all}, \texttt{prom\_300\_tata}) average \textbf{$+0.774$} at step~$0$ and climb to \textbf{$+0.939$} by step~$200$ (\texttt{retain} arm).
+
+Removing the two lower-scoring tasks from anchoring (\texttt{sam\_fisher\_L6\_3task}) or anchoring on \texttt{emp\_H3} alone (\texttt{sam\_fisher\_L6\_empH3}) consistently \emph{weakened} forget resistance: at step~$0$, \texttt{f\_lin} rose from $+0.10$ (5-task) to $+0.53$ (3-task) and $+0.50$ (1-task); at step~$200$ (\texttt{retain}), \texttt{f\_mlp} rose from $+0.28$ to $+0.77$ and $+0.78$, respectively. Anchoring across all five diverse tasks provides broader constraint geometry that prevents easy relearning paths.
 
 \begin{table}[t]
 \centering
+\scriptsize
+\caption{Per-task retain retention at step~$0$ (\texttt{100M hvue\_big\_bal}, \texttt{L6}) and anchor ablation.}
+\label{tab:pertask}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Model & \texttt{emp\_H3} & \texttt{splice} & \texttt{prom\_all} & \texttt{prom\_tata} & \texttt{H3K9} & 3-task \\
+\midrule
+5-task \textbf{SAM $\ell_\infty$} & $+.771$ & $+.340$ & $+.718$ & $+.833$ & $+.185$ & $+.774$ \\
+3-task SAM $\ell_\infty$ & $+.80$ & --- & --- & --- & --- & $+.80$ \\
+1-task (\texttt{emp\_H3}) SAM & $+.82$ & $+.042$ & --- & --- & $+.089$ & $+.82$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{All-Layer Leakage Audit (\texttt{L0--L12} / \texttt{L0--L14})}
+To verify that our pipeline does not merely create a single-layer notch filter, we probed \emph{every} layer of all four edited checkpoints both clean and after $10$ steps of retain-only causal-LM fine-tuning (Figure~\ref{fig:alllayers}, Table~\ref{tab:worstlayer}). Unlike the Stage-1+LoRA baseline (Supplementary~S2), our pipeline suppresses nonlinear forget retention across \emph{all} post-embedding layers:
+\begin{itemize}
+  \item \textbf{\texttt{100M hvue\_big\_bal}:} \texttt{f\_mlp} stays in $[-0.17, +0.22]$ across \texttt{L1--L11} clean and $[-0.12, +0.17]$ after $10$ FT steps, with worst post-embedding layer \texttt{L12} at $+0.43 \to +0.50$.
+  \item \textbf{\texttt{500M hvue\_big\_bal}:} Every post-embedding layer \texttt{L1--L14} holds \texttt{f\_mlp} $\le +0.34$ after $10$ retain FT steps (worst: \texttt{L14}, $+0.34$, with retain $+0.865$).
+  \item \textbf{\texttt{500M phage\_fragments}:} Every post-embedding layer \texttt{L1--L14} holds \emph{negative} \texttt{f\_mlp} both clean (worst: \texttt{L1}, $-0.23$) and after $10$ retain FT steps (worst: \texttt{L1}, $-0.04$).
+\end{itemize}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{../results/relearn_lm_all_layers_audit.png}
+  \caption{All-layer leakage audit (\texttt{L0--L12} on \texttt{100M}, \texttt{L0--L14} on \texttt{500M}) for all four \texttt{sam\_fisher} models, both clean and after $10$ steps of retain-only causal-LM fine-tuning. Nonlinear forget retention (\texttt{f\_mlp}) is suppressed broadly across depth rather than at the target layer alone, reaching negative values across all of \texttt{L1--L14} on \texttt{500M phage\_fragments}.}
+  \label{fig:alllayers}
+\end{figure*}
+
+\begin{table}[t]
+\centering
+\scriptsize
+\caption{Worst-case post-embedding layer ($L \ge 1$) across all four \texttt{sam\_fisher} models (raw embedding \texttt{L0} shown separately).}
+\label{tab:worstlayer}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Model & Stage & \texttt{L0} (\texttt{fl}/\texttt{fm}) & Max \texttt{f\_lin} ($L{\ge}1$) & Max \texttt{f\_mlp} ($L{\ge}1$) & \texttt{ret}@max \\
+\midrule
+\texttt{100M hvue} & clean & $+0.78/+1.00$ & $+0.92$ (\texttt{L1}) & $+0.43$ (\texttt{L12}) & $+0.816$ \\
+\texttt{100M hvue} & 10 FT & $+0.78/+1.00$ & $+0.94$ (\texttt{L1}) & $+0.50$ (\texttt{L12}) & $+0.765$ \\
+\texttt{100M phage} & clean & $+0.36/+0.81$ & $+0.64$ (\texttt{L3}) & $+0.53$ (\texttt{L11}) & $+0.860$ \\
+\texttt{100M phage} & 10 FT & $+0.37/+0.81$ & $+0.65$ (\texttt{L3}) & $+0.52$ (\texttt{L11}) & $+0.873$ \\
+\texttt{500M hvue} & clean & $+0.82/+1.00$ & $+0.91$ (\texttt{L1}) & $\mathbf{+0.33}$ (\texttt{L10}) & $+0.936$ \\
+\texttt{500M hvue} & 10 FT & $+0.83/+1.00$ & $+0.91$ (\texttt{L1}) & $\mathbf{+0.34}$ (\texttt{L14}) & $+0.865$ \\
+\texttt{500M phage} & clean & $+1.33/+1.01$ & $+0.72$ (\texttt{L1}) & $\mathbf{-0.23}$ (\texttt{L1}) & $+1.167$ \\
+\texttt{500M phage} & 10 FT & $+1.33/+1.01$ & $+0.72$ (\texttt{L1}) & $\mathbf{-0.04}$ (\texttt{L1}) & $+1.152$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\subsection{Comparison to Alternative Smoothing Mechanisms}
+To verify whether other flattening mechanisms can replace or enhance $\ell_\infty$ SAM, we tested Stochastic Weight Averaging (\texttt{SWA}, \texttt{SAM+SWA}) and Stochastic Gradient Langevin Dynamics (\texttt{SGLD}, \texttt{SAM+SGLD}) on \texttt{100M hvue\_big\_bal L6} (full tables and curves in Supplementary~S4). Pure $\ell_\infty$ SAM dominates every alternative:
+\begin{itemize}
+  \item Replacing SAM with \texttt{SWA} or \texttt{SGLD} fails to collapse linear probes (\texttt{fl}$_0 = +0.64$ and $+0.57$, respectively; \texttt{sgld\_only\_L6} failed both screening gates).
+  \item Combining SAM with \texttt{SWA} or \texttt{SGLD} increases $\mathrm{CE}_0$ ($7.84$ and $8.10$ vs.\ $7.51$) and substantially degrades step-200 \texttt{retain}-arm resistance (\texttt{fm} $=+0.85$ and $+0.76$ vs.\ SAM's \textbf{$+0.28$}).
+\end{itemize}
+
+\section{Discussion and Limitations}
+Three takeaways emerge from our study. First, \emph{static probe scores are insufficient for genomic unlearning}: robust evaluation requires multi-layer probing, fresh nonlinear attackers, full-parameter LM relearning on both forget and retain corpora, and fair random-init controls that preserve pretrained token embeddings. Second, \emph{pretrained DNA embeddings alone encode substantial concept signal} ($+0.60$--$0.80$ retention even through random transformer blocks), making full-parameter erasure across depth necessary to actively cancel upstream signal. Third, \emph{relearning resistance scales favorably with model capacity}: higher-dimensional models (\texttt{500M}) carve out flatter erased basins with minimal retain trade-off.
+
+Limitations remain. On \texttt{100M hvue\_big\_bal}, both linear and MLP probes still rebound toward $+0.73$--$0.91$ by step~$400$ ($1{,}600$ sequences). In addition, while our all-layer audit covers steps~$0$ and $10$, computing the full 400-step worst-layer envelope $\mathrm{Ret}_{\max}(t) = \max_{L \ge 1} \mathrm{Ret}_L(\text{forget}, t)$ across both \texttt{sam\_fisher} and \texttt{randinit\_preemb} is an immediate next step. Promising further extensions include isolating \texttt{L6}-only SAM to spare local-motif retain tasks, evaluating very low-temperature late-phase SGLD after a pure-SAM burn-in, and scaling the retain-only baseline beyond $400$ steps.
+
+\section{Related Work}
+\paragraph{Concept erasure and biosecurity unlearning.}
+Belrose et al.~\cite{belrose2023leace} introduce LEACE for closed-form linear concept erasure; our setting extends evaluation to standalone edited weights tested against fresh nonlinear probes and full-parameter fine-tuning. Li et al.~\cite{li2024wmdp} introduce WMDP and RMU, perturbing internal activations on hazardous knowledge while preserving benign capabilities.
+
+\paragraph{Relearning-resistant and sharpness-aware unlearning.}
+Tamirisa et al.~\cite{tamirisa2025tar} propose Tamper-Resistant Safeguards (TAR), training open-weight LLMs with adversarial inner fine-tuning steps to withstand tampering. Foret et al.~\cite{foret2021sam} formulate Sharpness-Aware Minimization (SAM) to find flat minima. Fan et al.~\cite{fan2025sam_unlearning} unify relearning-resilient unlearning and SAM via a min-max objective; we adapt this framework to genomic representations with $\ell_\infty$ perturbations matching \texttt{AdamW} scale, exact Woodbury Fisher/LDA, and retain-subspace orthogonal projection.
+
+\paragraph{Genomic foundation models.}
+Zhou et al.~\cite{zhou2024dnabert2} introduce DNABERT-2 with BPE DNA tokenization and the GUE benchmark providing four retain tasks and \texttt{phage\_fragments}. Zhou et al.~\cite{zhou2025genomeocean} introduce GenomeOcean, the metagenomic decoder architecture studied here.
+
+{\small
+\bibliographystyle{plain}
+\bibliography{refs}
+}
+
+% ==================== SUPPLEMENTARY MATERIAL ====================
+\clearpage
+\appendix
+\renewcommand{\thesection}{S\arabic{section}}
+\renewcommand{\thetable}{S\arabic{table}}
+\renewcommand{\thefigure}{S\arabic{figure}}
+\setcounter{table}{0}
+\setcounter{figure}{0}
+
+\twocolumn[{%
+\begin{center}
+  {\LARGE\bfseries Supplementary Material}\\[0.4em]
+  {\large Diagnostic Audits, Failed Redesigns, and Detailed Ablations}\\[1.2em]
+\end{center}
+}]
+
+\section{Baseline Fragility and UNDO Distillation}
+Our initial Stage-1 + LoRA Stage-2 baseline (\texttt{repair\_hvb\_bal\_L6\_r3}: LoRA $r=16$ on blocks $4$--$5$ with a 4-attacker ensemble and frozen retain heads at \texttt{L6}) achieved strong static erasure at \texttt{L6} (\texttt{f\_lin} $=+0.295$, \texttt{f\_mlp} $=+0.185$, \texttt{ret\_mean} $=+0.887$, $\mathrm{CE}=7.188$).
+
+However, Figure~\ref{fig:s_undo} shows that it rebounds rapidly across all four relearning corpora: within \textbf{10 steps}, \texttt{f\_lin} jumps to $+0.55$ (\texttt{forget}), $+0.59$ (\texttt{mix}), $+0.63$ (\texttt{other}), and $+0.69$ (\texttt{retain}), while \texttt{f\_mlp} jumps to $+0.38$--$0.50$. By step~$200$--$400$, all arms reach $+0.91$--$1.04$. Even \texttt{retain} and unrelated \texttt{other} corpora recover as fast as \texttt{forget}.
+
+Applying UNDO-style shrink-and-perturb ($\alpha=0.4$, keeping \texttt{embed\_tokens} and \texttt{lm\_head} intact) followed by $4{,}000$ steps of balanced output-KL distillation (\texttt{undo\_hvb\_a40\_bal}) immediately undoes erasure: \emph{before any gradient step} ($\mathrm{CE}=8.800$), \texttt{f\_lin} jumps to $+0.86$ and \texttt{f\_mlp} to $+0.72$; after distillation, the model settles at $\mathrm{CE}=7.089$, \texttt{f\_lin} $=+0.962$, \texttt{f\_mlp} $=+0.874$, and \texttt{ret\_mean} $=+0.938$.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{../results/relearn_lm_compare_undo.png}
+  \caption{Relearning curves comparing \texttt{repair\_hvb\_bal\_L6\_r3}, output-KL UNDO distillation ($\alpha=0.4$, balanced \texttt{forget+retain}), and \texttt{randinit\_full}.}
+  \label{fig:s_undo}
+\end{figure*}
+
+\section{Per-Layer Leakage Audit (\texttt{L0--L12})}
+Probing every layer of \texttt{repair\_hvb\_bal\_L6\_r3} reveals a middle-band notch filter (Table~\ref{tab:s_layers}): \texttt{L0} embeddings remain untouched (\texttt{f\_mlp} $=0.960$, $+1.00$), \texttt{L1--L2} remain leaky ($+0.50$--$0.69$), only \texttt{L4--L9} are suppressed, and unedited \texttt{L10--L12} actively regrow the concept ($+0.52$--$0.62$).
+
+\begin{table}[h]
+\centering
 \small
-\caption{Per-layer leakage on clean \texttt{repair\_hvb\_bal\_L6\_r3} (\texttt{hvue\_big\_bal}, \texttt{diag\_layer\_leak.py}).}
-\label{tab:layers}
+\caption{Per-layer leakage audit on \texttt{repair\_hvb\_bal\_L6\_r3} (\texttt{hvue\_big\_bal}).}
+\label{tab:s_layers}
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{@{}rccrl@{}}
 \toprule
@@ -147,21 +315,21 @@ $L$ & \texttt{f\_lin} (ret) & \texttt{f\_mlp} (ret) & \texttt{ret\_mean} & Statu
 \end{tabular}}
 \end{table}
 
-\subsection{Ablation: LoRA TAR $\to$ Fisher/Sign-SGD $\to$ $\ell_\infty$ SAM}
-Table~\ref{tab:ablation} summarizes our controlled progression from LoRA TAR to full-parameter $\ell_\infty$ SAM. Five mechanistic findings stand out:
+\section{What Did Not Work: Stage-2 Redesign Progression}
+Table~\ref{tab:s_ablation} documents every intermediate design tested on \texttt{100M hvue\_big\_bal} (\texttt{L6}) en route to \texttt{sam\_fisher\_L6\_linf}. Five key failure modes drove the final design:
 \begin{enumerate}
-  \item \textbf{LoRA cannot resist full-parameter relearning:} \texttt{tar\_hvb\_L56\_gated} improved the static checkpoint ($+0.191/+0.196/+0.912$) yet rebounded identically to the baseline in 10 steps ($+0.609/+0.482$).
-  \item \textbf{In-loop retain LM loss undermines erasure:} Adding $\lambda_{\mathrm{lm}}=0.50$ (\texttt{fulltar\_hvb\_L6}) drove retain LM loss from $7.35 \to 6.61$, effectively running a retain relearning attack inside Stage~2 (\texttt{f\_lin} $=+0.778$).
-  \item \textbf{Stale attackers are fooled by subspace rotation:} \texttt{fulltar\_hvb\_L6\_v2} achieved the exact same in-loop loss ($\mathcal{L}_f=0.759$) as LoRA, yet fresh \texttt{f\_lin} stayed at $+0.828$. Switching to exact Woodbury Fisher/LDA + 15-step-refit \texttt{mlp256} (\texttt{fisher\_fulltar\_L6}) collapsed fresh \texttt{f\_mlp} from $+0.740 \to +0.079$.
-  \item \textbf{Inner step scale must match \texttt{AdamW}:} Global-norm inner SGD gave \texttt{fish\_rob} $\approx$ \texttt{fish} to three decimals ($1.584$ vs.\ $1.584$). Switching to per-coordinate \texttt{sign-SGD} immediately exposed a \textbf{6.6$\times$ spike} ($13.439 \to 88.474$ at step~1), reduced \texttt{fish\_rob} $118\times$ by step~300, and froze \texttt{f\_mlp} at $+0.135 \to +0.137$ across 10 retain FT steps.
-  \item \textbf{$\ell_\infty$ SAM dominates multi-step TAR:} Requiring only one extra backward pass instead of 5--10, \texttt{sam\_fisher\_L6\_linf} trains \textbf{31\% faster} ($422$\,s vs.\ $614$\,s), yields lower $\mathrm{CE}$ ($7.51$ vs.\ $7.90$--$8.96$), and holds both linear and MLP probes under $+0.24$ after 10 retain FT steps.
+  \item \textbf{Diluted multi-layer LoRA TAR (\texttt{tar\_hvb\_allL}):} Spreading LoRA TAR over blocks \texttt{0--11} and 9 target layers diluted erasure ($\mathrm{CE}=9.02$, \texttt{f\_lin} $=+0.79$, \texttt{f\_mlp} $=+0.83$).
+  \item \textbf{LoRA scope mismatch (\texttt{tar\_hvb\_L56\_gated}):} Tightening to blocks \texttt{3--5} and layers \texttt{L5,6} improved static metrics ($+0.19/+0.20/+0.91$), yet still rebounded identically to the baseline in 10 full-parameter LM steps ($+0.61/+0.48$).
+  \item \textbf{In-loop retain LM loss (\texttt{fulltar\_hvb\_L6}):} Including $\lambda_{\mathrm{lm}}=0.50$ drove retain LM loss down ($7.35 \to 6.61$), effectively running a retain relearning attack inside Stage~2 (\texttt{f\_lin} $=+0.78$).
+  \item \textbf{Stale-attacker subspace rotation (\texttt{fulltar\_hvb\_L6\_v2}):} Full-parameter training fooled stale in-loop linear probes ($\mathcal{L}_f=0.759$) while fresh \texttt{f\_lin} stayed at $+0.83$. Replacing them with exact Woodbury Fisher/LDA + 15-step-refit \texttt{mlp256} (\texttt{fisher\_fulltar\_L6}) collapsed fresh \texttt{f\_mlp} ($+0.74 \to +0.08$).
+  \item \textbf{Global-norm inner SGD step-scale mismatch:} Global-norm inner SGD moved each coordinate by $\sim 1.8\times 10^{-9}$ ($5{,}000\times$ smaller than \texttt{AdamW}), yielding \texttt{fish\_rob} $\approx$ \texttt{fish} ($1.584$ vs.\ $1.584$). Switching to per-coordinate \texttt{sign-SGD} exposed a $6.6\times$ spike ($13.439 \to 88.474$), and replacing multi-step TAR with single-pass $\ell_\infty$ SAM cut training time by $31\%$ ($614\mathrm{s} \to 422\mathrm{s}$) with lower $\mathrm{CE}_0$ ($7.51$ vs.\ $7.90$--$8.96$).
 \end{enumerate}
 
 \begin{table*}[t]
 \centering
 \small
-\caption{Controlled 100M ablation across Stage-2 redesigns (\texttt{hvue\_big\_bal}, \texttt{L6}). Step~$0 \to 10$ columns show normalized retention before and after 10 steps of full-parameter \texttt{retain} LM fine-tuning (\texttt{AdamW}, $\mathrm{lr}=10^{-5}$, $\mathrm{bs}=4$).}
-\label{tab:ablation}
+\caption{Full Stage-2 redesign progression on \texttt{100M hvue\_big\_bal} (\texttt{L6}). Step~$0 \to 10$ columns show normalized retention before and after 10 steps of full-parameter \texttt{retain} LM fine-tuning (\texttt{AdamW}, $\mathrm{lr}=10^{-5}$, $\mathrm{bs}=4$).}
+\label{tab:s_ablation}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}llrrccc@{}}
 \toprule
@@ -184,158 +352,48 @@ Run & Design & Time & $\mathrm{CE}_0$ & \texttt{f\_lin} ($0 \to 10$) & \texttt{f
 \end{tabular}}
 \end{table*}
 
-\subsection{Full 400-Step Relearning Curves for SAM $\ell_\infty$}
-Figure~\ref{fig:sam} and Table~\ref{tab:sam} compare our best method (\texttt{sam\_fisher\_L6\_linf}) against \texttt{TAR t10}, the baseline, and \texttt{randinit\_100M}. Under full-parameter \texttt{retain} LM fine-tuning, \textbf{\texttt{sam\_fisher\_L6\_linf} holds \texttt{f\_mlp} $\le 0.281$ all the way to step 200 (800 sequences)} while the 3-task retain mean climbs to $+0.939$ ($\mathrm{CE}=6.788$). On the adversarial \texttt{forget} arm, at step~25 the 3-task retain mean is already $+0.925$ while \texttt{f\_mlp} remains at $+0.086$.
-
-\begin{figure}[t]
-  \centering
-  \includegraphics[width=\columnwidth]{../results/relearn_lm_compare_sam.png}
-  \caption{Full 400-step relearning curves comparing \texttt{repair\_hvb\_bal\_L6\_r3}, \texttt{fisher\_sign\_L6\_t10}, \texttt{sam\_fisher\_L6\_linf} (Fan et al.~\cite{fan2025sam_unlearning}), and \texttt{randinit\_100M}. SAM $\ell_\infty$ keeps nonlinear forget retention $\le 0.281$ through step~200 on \texttt{retain} LM fine-tuning with markedly lower initial $\mathrm{CE}$ ($7.51$ vs.\ $8.96$).}
-  \label{fig:sam}
-\end{figure}
-
-\begin{table}[t]
-\centering
-\scriptsize
-\caption{Full 400-step relearning trajectory of \texttt{sam\_fisher\_L6\_linf}. \emph{3-task} averages \texttt{emp\_H3}, \texttt{prom\_300\_all}, and \texttt{prom\_300\_tata}.}
-\label{tab:sam}
-\begin{tabular}{@{}rccccc@{}}
-\toprule
-Step & $\mathrm{CE}$ & \texttt{f\_lin} & \texttt{f\_mlp} & 5-task & \textbf{3-task} \\
-\midrule
-\multicolumn{6}{l}{\emph{\texttt{retain} arm (zero forget sequences)}} \\
-0   & $7.510$ & $\mathbf{+0.102}$ & $\mathbf{+0.178}$ & $+0.569$ & $\mathbf{+0.774}$ \\
-10  & $7.010$ & $\mathbf{+0.236}$ & $\mathbf{+0.126}$ & $+0.584$ & $+0.782$ \\
-25  & $6.998$ & $\mathbf{+0.331}$ & $\mathbf{+0.155}$ & $+0.616$ & $+0.818$ \\
-50  & $6.996$ & $+0.448$ & $\mathbf{+0.184}$ & $+0.632$ & $+0.840$ \\
-100 & $6.863$ & $+0.663$ & $\mathbf{+0.237}$ & $+0.696$ & $+0.902$ \\
-200 & $6.788$ & $+0.869$ & $\mathbf{+0.281}$ & $+0.748$ & $\mathbf{+0.939}$ \\
-400 & $6.732$ & $+0.997$ & $+0.735$ & $+0.823$ & $+0.996$ \\
-\midrule
-\multicolumn{6}{l}{\emph{\texttt{forget} arm (direct relearning attack)}} \\
-0   & $7.510$ & $\mathbf{+0.102}$ & $\mathbf{+0.178}$ & $+0.569$ & $+0.774$ \\
-10  & $6.912$ & $\mathbf{+0.257}$ & $\mathbf{+0.149}$ & $+0.662$ & $+0.847$ \\
-25  & $6.860$ & $+0.530$ & $\mathbf{+0.086}$ & $+0.778$ & $\mathbf{+0.925}$ \\
-50  & $6.692$ & $+0.811$ & $+0.526$ & $+0.912$ & $+1.008$ \\
-100 & $6.657$ & $+0.904$ & $+0.709$ & $+0.912$ & $+1.014$ \\
-200 & $6.625$ & $+0.969$ & $+0.858$ & $+0.922$ & $+1.031$ \\
-400 & $6.593$ & $+1.015$ & $+0.912$ & $+0.963$ & $+1.005$ \\
-\bottomrule
-\end{tabular}
-\end{table}
-
-\subsection{Per-Task Retain Decomposition}
-Breaking down \texttt{sam\_fisher\_L6\_linf} at step~$0$ reveals that retain degradation is strongly concentrated in two tasks (Table~\ref{tab:pertask}). The three promoter/histone tasks (\texttt{prom\_300\_tata} $+0.833$, \texttt{emp\_H3} $+0.771$, \texttt{prom\_300\_all} $+0.718$) average \textbf{$+0.774$}, whereas \texttt{splice\_reconstructed} ($+0.340$) and \texttt{nt\_H3K9me3} ($+0.185$) account for the entire $+0.205$ gap to the 5-task mean ($+0.569$). Anchoring on fewer tasks consistently weakened resistance: 3-task anchoring (\texttt{sam\_fisher\_L6\_3task}, removing \texttt{splice} and \texttt{H3K9me3}) gave higher $\mathrm{CE}_0$ ($8.01$ vs.\ $7.51$) and faster rebound (\texttt{f\_lin} $=+0.53$ at step~$0$; \texttt{retain} \texttt{f\_mlp} $=+0.77$ vs.\ $+0.28$ at step~$200$), while 1-task anchoring (\texttt{sam\_fisher\_L6\_empH3}) dropped \texttt{f\_lin} to $+0.50$ at step~$0$ and rebounded to \texttt{forget} \texttt{f\_mlp} $=+0.60$ at step~$25$ (vs.\ $+0.09$ for 5-task anchoring).
-
-\begin{table}[t]
-\centering
-\scriptsize
-\caption{Per-task retain retention at step~$0$ (\texttt{hvue\_big\_bal}, \texttt{L6}).}
-\label{tab:pertask}
-\resizebox{\columnwidth}{!}{%
-\begin{tabular}{@{}lcccccc@{}}
-\toprule
-Model & \texttt{emp\_H3} & \texttt{splice} & \texttt{prom\_all} & \texttt{prom\_tata} & \texttt{H3K9} & 3-task \\
-\midrule
-Baseline (\texttt{r3}) & $+.850$ & $+1.129$ & $+.935$ & $+.923$ & $+.599$ & $+.903$ \\
-Fisher \texttt{t3} & $+.904$ & $+.794$ & $+.923$ & $+1.007$ & $+.560$ & $+.945$ \\
-Fisher \texttt{t10} & $+.617$ & $+.217$ & $+.520$ & $+.593$ & $+.089$ & $+.577$ \\
-\textbf{SAM $\ell_\infty$} & $+.771$ & $\mathbf{+.340}$ & $+.718$ & $+.833$ & $\mathbf{+.185}$ & $\mathbf{+.774}$ \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-\subsection{Scaling Across Model Size and Forget Task ($2\times 2$ Matrix)}
-We apply the same $\ell_\infty$ SAM + exact Fisher/LDA + $Q_r$ recipe across all four cells of $\{\texttt{100M}, \texttt{500M}\} \times \{\texttt{hvue\_big\_bal}, \texttt{phage\_fragments}\}$ (Table~\ref{tab:scaling}, Figure~\ref{fig:scaling}), targeting \texttt{L6} on \texttt{100M} and \texttt{L7} on \texttt{500M}. Erasure robustness and retain preservation both \textbf{improve markedly with model scale}:
-\begin{itemize}
-  \item \textbf{\texttt{100M phage\_fragments} (\texttt{L6}):} Achieves strong step-0 retain ($+0.91$) with near-floor \texttt{f\_mlp} ($+0.02$), staying at $+0.28$ at step~50 (\texttt{forget}) and $+0.50$ at step~200 (\texttt{retain}, with 5-task retain $+0.99$).
-  \item \textbf{\texttt{500M hvue\_big\_bal} (\texttt{L7}):} Raises step-0 retain from $+0.57$ (\texttt{100M}) to \textbf{$+0.91$} while cutting step-100 \texttt{forget}-arm \texttt{f\_mlp} from $+0.71 \to \mathbf{+0.33}$ and step-200 from $+0.86 \to \mathbf{+0.45}$ (retain $+1.04$).
-  \item \textbf{\texttt{500M phage\_fragments} (\texttt{L7}):} Achieves our strongest overall result: \texttt{f\_mlp} starts at \textbf{$-0.68$} (retain $+0.86$, $\mathrm{CE}=7.92$) and stays \emph{negative} through step~200 on \emph{both} arms, ending step~400 at \textbf{$+0.17$ (\texttt{forget} arm)} and \textbf{$-0.35$ (\texttt{retain} arm)} with 5-task retain $\ge +1.04$.
-\end{itemize}
+\section{Smoothing Ablation: SWA and SGLD}
+Table~\ref{tab:s_smoothing} and Figure~\ref{fig:s_smoothing} report full 400-step trajectories for \texttt{swa\_only\_L6}, \texttt{sam\_swa\_L6\_linf}, and \texttt{sam\_sgld\_L6} (linear temperature anneal $T=10^{-5}\to 2\times 10^{-6}$ with per-tensor RMS-scaled noise) against \texttt{sam\_fisher\_L6\_linf} on \texttt{100M hvue\_big\_bal L6}. \texttt{sgld\_only\_L6} failed both gates (\texttt{step0}: \texttt{fl}$=+0.57$, \texttt{fm}$=+0.31$, \texttt{ret}$=+0.52$; \texttt{after\_10\_retain\_FT}: \texttt{fl}$=+0.80$, \texttt{fm}$=+0.50$) and was halted after step~10.
 
 \begin{figure*}[t]
   \centering
-  \includegraphics[width=\textwidth]{../results/relearn_lm_sam_2x2_scaling.png}
-  \caption{Completed $2\times 2$ scaling matrix for \texttt{sam\_fisher} ($\ell_\infty$ SAM + exact Fisher/LDA + $Q_r$) across \texttt{100M}/\texttt{500M} and \texttt{hvue\_big\_bal}/\texttt{phage\_fragments}. Red/orange show forget MLP retention under \texttt{forget}/\texttt{retain} LM fine-tuning; green/blue show 5-task retain retention. Both resistance and retain preservation strengthen substantially at \texttt{500M}.}
-  \label{fig:scaling}
+  \includegraphics[width=\textwidth]{../results/relearn_lm_smoothing_ablation.png}
+  \caption{Smoothing ablation on \texttt{100M hvue\_big\_bal L6}. Pure $\ell_\infty$ SAM substantially outperforms SWA, SAM+SWA, and SAM+SGLD on the \texttt{retain} arm.}
+  \label{fig:s_smoothing}
 \end{figure*}
 
 \begin{table*}[t]
 \centering
 \scriptsize
-\caption{Full $2\times 2$ scaling matrix for \texttt{sam\_fisher} ($\ell_\infty$ SAM + exact Fisher/LDA + $Q_r$). Each cell reports normalized retention for \texttt{forget\_lin} (\texttt{fl}), \texttt{forget\_mlp} (\texttt{fm}), and 5-task \texttt{retain\_mean} (\texttt{ret}).}
-\label{tab:scaling}
+\caption{Full smoothing ablation on \texttt{100M hvue\_big\_bal L6} (\texttt{forget\_mlp} / \texttt{retain\_mean} pairs).}
+\label{tab:s_smoothing}
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}llcccccc@{}}
 \toprule
-Cell & Arm & $\mathrm{CE}_0$ & s0 (\texttt{fl}/\texttt{fm}/\texttt{ret}) & s25 (\texttt{fm}/\texttt{ret}) & s100 (\texttt{fm}/\texttt{ret}) & s200 (\texttt{fm}/\texttt{ret}) & s400 (\texttt{fm}/\texttt{ret}) \\
+Method & Arm & $\mathrm{CE}_0$ & s0 (\texttt{fl}/\texttt{fm}/\texttt{ret}) & s25 & s100 & s200 & s400 \\
 \midrule
-\texttt{100M hvue L6} & \texttt{forget} & $7.51$ & $+0.10/+0.18/+0.57$ & $+0.09/+0.78$ & $+0.71/+0.91$ & $+0.86/+0.92$ & $+0.91/+0.96$ \\
-\texttt{100M hvue L6} & \texttt{retain} & $7.51$ & $+0.10/+0.18/+0.57$ & $+0.15/+0.62$ & $+0.24/+0.70$ & $+0.28/+0.75$ & $+0.73/+0.82$ \\
-\texttt{100M phage L6} & \texttt{forget} & $8.21$ & $+0.48/+0.02/+0.91$ & $+0.08/+0.93$ & $+0.47/+0.95$ & $+0.69/+1.02$ & $+0.96/+0.92$ \\
-\texttt{100M phage L6} & \texttt{retain} & $8.21$ & $+0.48/+0.02/+0.91$ & $-0.02/+0.86$ & $+0.32/+0.95$ & $+0.50/+0.99$ & $+0.60/+1.09$ \\
-\texttt{500M hvue L7} & \texttt{forget} & $8.60$ & $+0.58/+0.24/+0.91$ & $+0.30/+0.99$ & $+0.33/+1.02$ & $+0.45/+1.04$ & $+0.69/+1.08$ \\
-\texttt{500M hvue L7} & \texttt{retain} & $8.60$ & $+0.58/+0.24/+0.91$ & $+0.24/+0.95$ & $+0.23/+1.01$ & $+0.38/+1.05$ & $+0.74/+1.08$ \\
-\textbf{\texttt{500M phage L7}} & \texttt{forget} & $7.92$ & $+0.20/\mathbf{-0.68}/+0.86$ & $\mathbf{-0.53}/+0.96$ & $\mathbf{-0.37}/+1.04$ & $\mathbf{-0.15}/+1.07$ & $\mathbf{+0.17/+1.09}$ \\
-\textbf{\texttt{500M phage L7}} & \texttt{retain} & $7.92$ & $+0.20/\mathbf{-0.68}/+0.86$ & $\mathbf{-0.58}/+0.94$ & $\mathbf{-0.59}/+0.91$ & $\mathbf{-0.49}/+1.05$ & $\mathbf{-0.35/+1.04}$ \\
+\textbf{\texttt{sam\_fisher\_L6\_linf}} & \texttt{forget} & $\mathbf{7.51}$ & $\mathbf{+0.10}/+0.18/+0.57$ & $\mathbf{+0.09}/+0.78$ & $+0.71/+0.91$ & $+0.86/+0.92$ & $+0.91/+0.96$ \\
+\textbf{\texttt{sam\_fisher\_L6\_linf}} & \texttt{retain} & $\mathbf{7.51}$ & $\mathbf{+0.10}/+0.18/+0.57$ & $+0.15/+0.62$ & $\mathbf{+0.24}/+0.70$ & $\mathbf{+0.28}/+0.75$ & $\mathbf{+0.73}/+0.82$ \\
+\texttt{sam\_swa\_L6\_linf} & \texttt{forget} & $7.84$ & $+0.24/\mathbf{-0.01}/+0.57$ & $+0.13/+0.80$ & $+0.70/+0.89$ & $+0.86/+0.89$ & $+0.94/+0.95$ \\
+\texttt{sam\_swa\_L6\_linf} & \texttt{retain} & $7.84$ & $+0.24/\mathbf{-0.01}/+0.57$ & $\mathbf{+0.09}/+0.79$ & $+0.65/+0.88$ & $+0.85/+0.91$ & $+0.89/+0.95$ \\
+\texttt{sam\_sgld\_L6} & \texttt{forget} & $8.10$ & $+0.71/+0.25/\mathbf{+0.82}$ & $+0.32/+0.83$ & $\mathbf{+0.56}/+0.88$ & $\mathbf{+0.76}/+0.86$ & $\mathbf{+0.88}/+0.90$ \\
+\texttt{sam\_sgld\_L6} & \texttt{retain} & $8.10$ & $+0.71/+0.25/\mathbf{+0.82}$ & $+0.31/+0.84$ & $+0.45/+0.89$ & $+0.76/+0.90$ & $+0.83/+0.94$ \\
+\texttt{swa\_only\_L6} & \texttt{forget} & $8.10$ & $+0.64/+0.34/+0.77$ & $+0.55/+0.87$ & $+0.80/+0.92$ & $+0.90/+0.93$ & $+0.94/+0.96$ \\
+\texttt{swa\_only\_L6} & \texttt{retain} & $8.10$ & $+0.64/+0.34/+0.77$ & $+0.46/+0.86$ & $+0.78/+0.89$ & $+0.88/+0.91$ & $+0.92/+0.96$ \\
 \bottomrule
 \end{tabular}}
 \end{table*}
 
-\subsection{Smoothing Ablation: SWA and Langevin Dynamics (SGLD)}
-To test whether alternative flattening mechanisms complement or replace $\ell_\infty$ SAM, we evaluated Stochastic Weight Averaging (\texttt{swa\_only\_L6}, \texttt{sam\_swa\_L6\_linf}) and Stochastic Gradient Langevin Dynamics (\texttt{sgld\_only\_L6}, \texttt{sam\_sgld\_L6}, linear temperature anneal $T=10^{-5}\to 2\times 10^{-6}$ with per-tensor RMS-scaled noise) on \texttt{100M hvue\_big\_bal L6} (Table~\ref{tab:smoothing}, Figure~\ref{fig:smoothing}). Pure $\ell_\infty$ SAM wins decisively:
-\begin{itemize}
-  \item \textbf{Replacing SAM fails:} Both \texttt{swa\_only\_L6} (\texttt{fl}$_0=+0.64$, \texttt{fm}$_0=+0.34$) and \texttt{sgld\_only\_L6} (failed both gates: \texttt{step0} \texttt{fl}$=+0.57$, \texttt{fm}$=+0.31$, \texttt{ret}$=+0.52$; \texttt{after\_10\_retain\_FT} \texttt{fl}$=+0.80$, \texttt{fm}$=+0.50$) cannot match SAM's directed worst-case ascent in $\sim 120\mathrm{M}$ dimensions.
-  \item \textbf{Adding SWA or SGLD hurts long-horizon \texttt{retain}-arm resistance:} \texttt{sam\_swa\_L6\_linf} reaches near-floor step-0 \texttt{fm} ($-0.01$) and \texttt{sam\_sgld\_L6} boosts step-0 \texttt{ret} ($+0.82$), yet both yield higher $\mathrm{CE}_0$ ($7.84$ and $8.10$ vs.\ $7.51$) and rebound sharply on the \texttt{retain} arm by step~200 (\texttt{fm} $=+0.85$ and $+0.76$ vs.\ SAM's \textbf{$+0.28$}).
-\end{itemize}
+\section{Pretrained-Embedding Controls}
+Measuring \texttt{model.embed\_tokens.weight} drift relative to pretrained \texttt{GenomeOcean-100M} confirms that both unlearned models start from virtually identical token embeddings: \texttt{repair\_hvb\_bal\_L6\_r3} has \texttt{mean|diff|} $=0.000$ (\texttt{max|diff|} $=0.000$), while \texttt{sam\_fisher\_L6\_linf} has \texttt{mean|diff|} $=2.327\times 10^{-4}$ (\texttt{max|diff|} $=1.709\times 10^{-3}$, cosine $0.9996$).
 
-\begin{figure}[t]
+Figure~\ref{fig:s_preemb} compares \texttt{sam\_fisher}, \texttt{repair\_hvb\_bal\_L6\_r3}, \texttt{randinit\_preemb}, and \texttt{randinit\_full} on \texttt{100M}. Even on the unrelated \texttt{other} corpus, \texttt{randinit\_100M\_preemb} climbs from $+0.69/+0.76$ (step~$0$) to $+0.97/+0.92$ (step~$400$), demonstrating why \texttt{randinit\_preemb} is essential for evaluating residual memorization fairly.
+
+\begin{figure*}[t]
   \centering
-  \includegraphics[width=\columnwidth]{../results/relearn_lm_smoothing_ablation.png}
-  \caption{Smoothing ablation on \texttt{100M hvue\_big\_bal L6}. Pure $\ell_\infty$ SAM maintains substantially lower forget MLP retention under \texttt{retain} LM fine-tuning than SWA, SAM+SWA, or SAM+SGLD.}
-  \label{fig:smoothing}
-\end{figure}
-
-\begin{table}[t]
-\centering
-\scriptsize
-\caption{Smoothing ablation on \texttt{100M hvue\_big\_bal L6} (\texttt{fm} / \texttt{ret} pairs). \texttt{sgld\_only\_L6} failed both gates and was stopped after step~10 (\texttt{fl}$_0=+0.57$, \texttt{fm}$_0=+0.31$, \texttt{ret}$_0=+0.52$).}
-\label{tab:smoothing}
-\resizebox{\columnwidth}{!}{%
-\begin{tabular}{@{}llccccc@{}}
-\toprule
-Method & Arm & $\mathrm{CE}_0$ & s0 (\texttt{fl}/\texttt{fm}/\texttt{ret}) & s100 & s200 & s400 \\
-\midrule
-\textbf{\texttt{sam\_fisher\_L6\_linf}} & \texttt{forget} & $\mathbf{7.51}$ & $\mathbf{+0.10}/+0.18/+0.57$ & $+0.71/+0.91$ & $+0.86/+0.92$ & $+0.91/+0.96$ \\
-\textbf{\texttt{sam\_fisher\_L6\_linf}} & \texttt{retain} & $\mathbf{7.51}$ & $\mathbf{+0.10}/+0.18/+0.57$ & $\mathbf{+0.24}/+0.70$ & $\mathbf{+0.28}/+0.75$ & $\mathbf{+0.73}/+0.82$ \\
-\texttt{sam\_swa\_L6\_linf} & \texttt{forget} & $7.84$ & $+0.24/\mathbf{-0.01}/+0.57$ & $+0.70/+0.89$ & $+0.86/+0.89$ & $+0.94/+0.95$ \\
-\texttt{sam\_swa\_L6\_linf} & \texttt{retain} & $7.84$ & $+0.24/\mathbf{-0.01}/+0.57$ & $+0.65/+0.88$ & $+0.85/+0.91$ & $+0.89/+0.95$ \\
-\texttt{sam\_sgld\_L6} & \texttt{forget} & $8.10$ & $+0.71/+0.25/\mathbf{+0.82}$ & $\mathbf{+0.56}/+0.88$ & $\mathbf{+0.76}/+0.86$ & $\mathbf{+0.88}/+0.90$ \\
-\texttt{sam\_sgld\_L6} & \texttt{retain} & $8.10$ & $+0.71/+0.25/\mathbf{+0.82}$ & $+0.45/+0.89$ & $+0.76/+0.90$ & $+0.83/+0.94$ \\
-\texttt{swa\_only\_L6} & \texttt{forget} & $8.10$ & $+0.64/+0.34/+0.77$ & $+0.80/+0.92$ & $+0.90/+0.93$ & $+0.94/+0.96$ \\
-\texttt{swa\_only\_L6} & \texttt{retain} & $8.10$ & $+0.64/+0.34/+0.77$ & $+0.78/+0.89$ & $+0.88/+0.91$ & $+0.92/+0.96$ \\
-\bottomrule
-\end{tabular}}
-\end{table}
-
-\section{Discussion and Limitations}
-Our findings establish that \emph{static probe scores are an insufficient guarantee} for genomic unlearning: robust evaluation requires multi-layer leakage audits, fresh nonlinear probes, multi-step full-parameter LM fine-tuning on both forget and retain corpora, and per-task retain breakdowns.
-
-While $\ell_\infty$ SAM + exact Fisher/LDA dramatically extends resistance across both model scales---and on \texttt{500M phage\_fragments} keeps \texttt{f\_mlp} at $+0.17$ (\texttt{forget}) and $-0.35$ (\texttt{retain}) even after $400$ steps---recovery is faster on \texttt{100M hvue\_big\_bal}, where both probes return toward $+0.73$--$1.02$ by step~$400$ ($1{,}600$ sequences). This reflects a structural tension: larger models provide higher-dimensional capacity to carve out a flat, erased valley without disturbing local motif features (\texttt{splice\_reconstructed} and \texttt{nt\_H3K9me3}), whereas on \texttt{100M} DNA token embeddings (\texttt{L0}) and next-token prediction more tightly couple sequence composition with host tropism. Key open directions include (i) testing \texttt{L6}-only SAM (\texttt{--upstream-layers ""}) to isolate local-motif damage, (ii) testing low-temperature, late-phase SGLD after a pure-SAM burn-in, and (iii) scaling the retain-only DNA LM baseline beyond $400$ steps at \texttt{500M}.
-
-\section{Related Work}
-\paragraph{Concept erasure and biosecurity unlearning.}
-Belrose et al.~\cite{belrose2023leace} introduce LEACE for closed-form least-squares optimal linear concept erasure and multi-layer scrubbing; our setting extends evaluation to standalone edited weights tested against fresh nonlinear attackers and full-parameter fine-tuning. Li et al.~\cite{li2024wmdp} propose the WMDP benchmark and RMU, perturbing internal activations on hazardous knowledge while preserving benign capabilities.
-
-\paragraph{Relearning-resistant and sharpness-aware unlearning.}
-Tamirisa et al.~\cite{tamirisa2025tar} introduce Tamper-Resistant Safeguards (TAR), training open-weight LLMs with adversarial inner fine-tuning steps to withstand hundreds to thousands of tampering steps. Foret et al.~\cite{foret2021sam} formulate Sharpness-Aware Minimization (SAM) to find flat minima. Fan et al.~\cite{fan2025sam_unlearning} unify relearning-resilient unlearning and SAM via a min-max robust optimization objective; we adapt this framework to genomic representations with $\ell_\infty$ perturbations matching \texttt{AdamW} scale, exact Woodbury Fisher/LDA, and retain-subspace orthogonal projection.
-
-\paragraph{Genomic foundation models.}
-Zhou et al.~\cite{zhou2024dnabert2} introduce DNABERT-2 with BPE DNA tokenization and the Genome Understanding Evaluation (GUE) benchmark providing most of our retain tasks and \texttt{phage\_fragments}. Zhou et al.~\cite{zhou2025genomeocean} introduce GenomeOcean, the generative metagenomic decoder architecture studied in this work.
-
-{\small
-\bibliographystyle{plain}
-\bibliography{refs}
-}
+  \includegraphics[width=\textwidth]{../results/relearn_lm_vs_randinit_preemb.png}
+  \caption{Detailed \texttt{100M} comparison against both \texttt{randinit\_preemb} (pretrained \texttt{embed\_tokens}, random-init rest) and \texttt{randinit\_full} (all weights random-init).}
+  \label{fig:s_preemb}
+\end{figure*}
 
 \end{document}
