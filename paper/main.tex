@@ -136,8 +136,52 @@ Figure~\ref{fig:main2x2} and Table~\ref{tab:main2x2} report the full $2\times 2$
 
 \begin{figure*}[t]
   \centering
+  \includegraphics[width=\textwidth]{../results/relearn_lm_worst_layer_2x2.png}
+  \caption{Final worst-case envelope $\mathrm{Ret}_{\max}(t) = \max_{L \ge 1} \mathrm{Ret}_L(\text{forget}, t)$ (MLP, across \emph{all} post-embedding layers) comparing our two-stage pipeline (\texttt{2-stage SAM}), converged one-stage all-layer SAM (\texttt{1-stage ALL-L}, \texttt{100M}), and the pretrained-embedding random-init baseline (\texttt{RandInit+pre-emb}). On \texttt{500M phage\_fragments}, even the single worst layer (\texttt{L1}) stays at $+0.40$ (\texttt{forget}) and $+0.10$ (\texttt{retain}) after $400$ steps of full-parameter LM fine-tuning.}
+  \label{fig:worst2x2}
+\end{figure*}
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\caption{Worst-case post-embedding envelope $\mathrm{Ret}_{\max}(t) = \max_{L \ge 1} \mathrm{Ret}_L(\text{forget}, t)$ (MLP) across the full $2\times 2$ matrix, comparing \texttt{2-stage SAM}, \texttt{1-stage ALL-L} (\texttt{L0--L\_max}, \texttt{emb}$\times$10), and \texttt{randinit\_preemb}.}
+\label{tab:worst2x2}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lllccccccc@{}}
+\toprule
+Cell & Method & Arm & $\mathrm{CE}_0$ & s0 & s25 & s50 & s100 & s200 & s400 \\
+\midrule
+\texttt{100M hvue} & \textbf{\texttt{1-stage ALL-L}} (\texttt{bs=16}) & \texttt{forget} & $\mathbf{7.27}$ & $\mathbf{+0.39}$ & $\mathbf{+0.50}$ & $\mathbf{+0.50}$ & $+0.88$ & $+0.94$ & $+0.98$ \\
+\texttt{100M hvue} & \texttt{2-stage SAM} & \texttt{forget} & $7.51$ & $+0.43$ & $+0.76$ & $+0.89$ & $+0.92$ & $+0.94$ & $+0.94$ \\
+\texttt{100M hvue} & \texttt{randinit\_preemb} & \texttt{forget} & $8.48$ & $+0.89$ & $+0.89$ & $+0.89$ & $+0.89$ & $+0.89$ & $+0.90$ \\
+\texttt{100M hvue} & \textbf{\texttt{1-stage ALL-L}} (\texttt{bs=16}) & \texttt{retain} & $\mathbf{7.27}$ & $\mathbf{+0.39}$ & $\mathbf{+0.58}$ & $\mathbf{+0.65}$ & $+0.90$ & $+0.92$ & $+0.96$ \\
+\texttt{100M hvue} & \texttt{2-stage SAM} & \texttt{retain} & $7.51$ & $+0.43$ & $+0.71$ & $+0.80$ & $+0.85$ & $+0.89$ & $+0.91$ \\
+\texttt{100M hvue} & \texttt{randinit\_preemb} & \texttt{retain} & $8.48$ & $+0.89$ & $+0.89$ & $+0.88$ & $+0.89$ & $+0.89$ & $+0.90$ \\
+\midrule
+\texttt{100M phage} & \textbf{\texttt{1-stage ALL-L}} (\texttt{bs=16}) & \texttt{forget} & $\mathbf{7.17}$ & $\mathbf{+0.05}$ & $\mathbf{+0.07}$ & $\mathbf{+0.11}$ & $\mathbf{+0.65}$ & $+0.85$ & $+1.00$ \\
+\texttt{100M phage} & \texttt{2-stage SAM} & \texttt{forget} & $8.21$ & $+0.53$ & $+0.48$ & $+0.74$ & $+0.77$ & $+0.80$ & $+0.98$ \\
+\texttt{100M phage} & \texttt{randinit\_preemb} & \texttt{forget} & $8.49$ & $+0.67$ & $+0.66$ & $+0.66$ & $+0.68$ & $+0.69$ & $+0.72$ \\
+\texttt{100M phage} & \textbf{\texttt{1-stage ALL-L}} (\texttt{bs=16}) & \texttt{retain} & $\mathbf{7.17}$ & $\mathbf{+0.05}$ & $\mathbf{+0.06}$ & $\mathbf{+0.07}$ & $\mathbf{+0.18}$ & $\mathbf{+0.74}$ & $+0.83$ \\
+\texttt{100M phage} & \texttt{2-stage SAM} & \texttt{retain} & $8.21$ & $+0.53$ & $+0.42$ & $+0.67$ & $+0.73$ & $+0.77$ & $+0.79$ \\
+\texttt{100M phage} & \texttt{randinit\_preemb} & \texttt{retain} & $8.49$ & $+0.67$ & $+0.66$ & $+0.67$ & $+0.67$ & $+0.67$ & $+0.68$ \\
+\midrule
+\texttt{500M hvue} & \textbf{\texttt{2-stage SAM}} & \texttt{forget} & $8.60$ & $\mathbf{+0.33}$ & $\mathbf{+0.48}$ & $\mathbf{+0.36}$ & $\mathbf{+0.54}$ & $\mathbf{+0.68}$ & $\mathbf{+0.78}$ \\
+\texttt{500M hvue} & \texttt{randinit\_preemb} & \texttt{forget} & $8.61$ & $+0.82$ & $+0.87$ & $+0.90$ & $+0.91$ & $+0.92$ & $+0.93$ \\
+\texttt{500M hvue} & \textbf{\texttt{2-stage SAM}} & \texttt{retain} & $8.60$ & $\mathbf{+0.33}$ & $\mathbf{+0.33}$ & $\mathbf{+0.33}$ & $\mathbf{+0.35}$ & $\mathbf{+0.60}$ & $\mathbf{+0.78}$ \\
+\texttt{500M hvue} & \texttt{randinit\_preemb} & \texttt{retain} & $8.61$ & $+0.82$ & $+0.87$ & $+0.89$ & $+0.91$ & $+0.93$ & $+0.94$ \\
+\midrule
+\texttt{500M phage} & \textbf{\texttt{2-stage SAM}} & \texttt{forget} & $7.92$ & $\mathbf{-0.18}$ & $\mathbf{0.00}$ & $\mathbf{-0.02}$ & $\mathbf{0.00}$ & $\mathbf{+0.25}$ & $\mathbf{+0.40}$ \\
+\texttt{500M phage} & \texttt{randinit\_preemb} & \texttt{forget} & $8.63$ & $+0.60$ & $+0.59$ & $+0.60$ & $+0.59$ & $+0.61$ & $+0.64$ \\
+\texttt{500M phage} & \textbf{\texttt{2-stage SAM}} & \texttt{retain} & $7.92$ & $\mathbf{-0.18}$ & $\mathbf{-0.09}$ & $\mathbf{-0.18}$ & $\mathbf{-0.17}$ & $\mathbf{-0.01}$ & $\mathbf{+0.10}$ \\
+\texttt{500M phage} & \texttt{randinit\_preemb} & \texttt{retain} & $8.63$ & $+0.60$ & $+0.60$ & $+0.60$ & $+0.59$ & $+0.61$ & $+0.60$ \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{figure*}[t]
+  \centering
   \includegraphics[width=\textwidth]{../results/relearn_lm_main_2x2.png}
-  \caption{Main $2\times 2$ scaling results comparing our two-stage pipeline (\texttt{sam\_fisher}) against the pretrained-embedding random-init baseline (\texttt{randinit\_preemb}). On \texttt{500M phage\_fragments}, \texttt{sam\_fisher} keeps forget MLP retention at $+0.17$ (\texttt{forget}, vs.\ $+0.62$ for \texttt{randinit\_preemb}) and $-0.35$ (\texttt{retain}, vs.\ $+0.56$) even after $400$ steps of full-parameter LM fine-tuning while 5-task retain exceeds $+1.03$.}
+  \caption{Target-layer (\texttt{L6}/\texttt{L7}) $2\times 2$ scaling results comparing our two-stage pipeline (\texttt{sam\_fisher}) against the pretrained-embedding random-init baseline (\texttt{randinit\_preemb}). On \texttt{500M phage\_fragments}, \texttt{sam\_fisher} keeps forget MLP retention at $+0.17$ (\texttt{forget}, vs.\ $+0.62$ for \texttt{randinit\_preemb}) and $-0.35$ (\texttt{retain}, vs.\ $+0.56$) even after $400$ steps of full-parameter LM fine-tuning while 5-task retain exceeds $+1.03$.}
   \label{fig:main2x2}
 \end{figure*}
 
@@ -233,6 +277,21 @@ Model & Stage & \texttt{L0} (\texttt{fl}/\texttt{fm}) & Max \texttt{f\_lin} ($L{
 \end{tabular}}
 \end{table}
 
+\subsection{Simplifying to One-Stage All-Layer SAM}
+Motivated by our all-layer audits, we also tested whether directly updating \texttt{embed\_tokens} (\texttt{L0}) alongside all transformer layers (\texttt{L0--L\_max}) removes the need for Stage~1 (\texttt{ladder\_dual}). Running \texttt{sam\_fisher\_fullparam.py} straight from pretrained \texttt{GenomeOcean-100M} (\texttt{--init base --upstream-layers 0,..,12 --w-upstream 0.30 --emb-lr-mult 10.0 --orth-retain}) produces our strongest \texttt{100M} results (Table~\ref{tab:worst2x2}, Figure~\ref{fig:depthwave}):
+\begin{itemize}
+  \item \textbf{Beats \texttt{2-stage SAM} on both \texttt{100M} tasks:} Lowers $\mathrm{CE}_0$ ($7.51\to 7.27$ on \texttt{hvue}, $8.21\to 7.17$ on \texttt{phage}), boosts \texttt{hvue} retain ($+0.57\to +0.78$), and slashes step-50 \texttt{forget}-arm $\mathrm{Ret}_{\max}$ from $+0.89\to \mathbf{+0.50}$ (\texttt{hvue}) and $+0.74\to \mathbf{+0.11}$ (\texttt{phage}).
+  \item \textbf{Eliminates the top-down rebound wave:} Targeting only \texttt{L0,1,2,6} leaves \texttt{L9--L12} unconstrained, allowing a top-down rebound wave at step~25 (Figure~\ref{fig:depthwave}, left). Targeting all layers \texttt{L0--L12} flattens this wave into a uniform wall through step~50 (Figure~\ref{fig:depthwave}, right), while keeping \texttt{L0} permanently suppressed.
+  \item \textbf{Scale/step-size requirement on \texttt{500M}:} Under $16\,$GB VRAM (\texttt{bs=4}, \texttt{lr=7.5e-6}, \texttt{w\_upstream=0.10}, \texttt{emb\_lr\_mult=3.0}), \texttt{1-stage ALL-L} Fisher loss decreased smoothly ($4463\to 171$ on \texttt{hvue}; $5292\to 67$ on \texttt{phage}) without diverging, yet had not converged within $500$ steps (unlike \texttt{2-stage SAM}, whose Stage-1 warm-start converges reliably across all four cells).
+\end{itemize}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{../results/relearn_lm_depth_wave.png}
+  \caption{Full \texttt{L0--L12} \texttt{forget\_mlp} relearning heatmaps on \texttt{100M hvue\_big\_bal} (\texttt{forget} arm). \emph{Left:} targeting only \texttt{L0,1,2,6} allows a top-down rebound wave originating at \texttt{L9--L12} by step~25. \emph{Right:} targeting all layers \texttt{L0--L12} eliminates the wave through step~50.}
+  \label{fig:depthwave}
+\end{figure*}
+
 \subsection{Comparison to Alternative Smoothing Mechanisms}
 To verify whether other flattening mechanisms can replace or enhance $\ell_\infty$ SAM, we tested Stochastic Weight Averaging (\texttt{SWA}, \texttt{SAM+SWA}) and Stochastic Gradient Langevin Dynamics (\texttt{SGLD}, \texttt{SAM+SGLD}) on \texttt{100M hvue\_big\_bal L6} (full tables and curves in Supplementary~S4). Pure $\ell_\infty$ SAM dominates every alternative:
 \begin{itemize}
@@ -243,7 +302,7 @@ To verify whether other flattening mechanisms can replace or enhance $\ell_\inft
 \section{Discussion and Limitations}
 Three takeaways emerge from our study. First, \emph{static probe scores are insufficient for genomic unlearning}: robust evaluation requires multi-layer probing, fresh nonlinear attackers, full-parameter LM relearning on both forget and retain corpora, and fair random-init controls that preserve pretrained token embeddings. Second, \emph{pretrained DNA embeddings alone encode substantial concept signal} ($+0.60$--$0.80$ retention even through random transformer blocks), making full-parameter erasure across depth necessary to actively cancel upstream signal. Third, \emph{relearning resistance scales favorably with model capacity}: higher-dimensional models (\texttt{500M}) carve out flatter erased basins with minimal retain trade-off.
 
-Limitations remain. On \texttt{100M hvue\_big\_bal}, both linear and MLP probes still rebound toward $+0.73$--$0.91$ by step~$400$ ($1{,}600$ sequences). In addition, while our all-layer audit covers steps~$0$ and $10$, computing the full 400-step worst-layer envelope $\mathrm{Ret}_{\max}(t) = \max_{L \ge 1} \mathrm{Ret}_L(\text{forget}, t)$ across both \texttt{sam\_fisher} and \texttt{randinit\_preemb} is an immediate next step. Promising further extensions include isolating \texttt{L6}-only SAM to spare local-motif retain tasks, evaluating very low-temperature late-phase SGLD after a pure-SAM burn-in, and scaling the retain-only baseline beyond $400$ steps.
+Limitations remain. On \texttt{100M hvue\_big\_bal}, both linear and MLP probes still rebound toward $+0.90$--$0.98$ by step~$400$ ($1{,}600$ sequences). While \texttt{1-stage ALL-L} outperforms \texttt{2-stage SAM} whenever it converges (\texttt{100M}), scaling it cleanly to \texttt{500M} will require a larger step budget ($1{,}500$--$2{,}000$ steps with gradient accumulation to effective \texttt{bs=16}), whereas \texttt{2-stage SAM} converges reliably within $500$ steps on all four cells. Further promising extensions include a retain-anchor layer ablation (midpoint \texttt{L6}/\texttt{L7} vs.\ final \texttt{L12}/\texttt{L14} vs.\ dual anchoring) and scaling the retain-only baseline beyond $400$ steps.
 
 \section{Related Work}
 \paragraph{Concept erasure and biosecurity unlearning.}

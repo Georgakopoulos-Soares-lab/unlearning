@@ -1,0 +1,299 @@
+{
+  "args": {
+    "model": "100M",
+    "init": "base",
+    "forget": "phage_fragments",
+    "layer": 6,
+    "retain_tasks": "emp_H3,splice_reconstructed,prom_300_all,prom_300_tata,nt_H3K9me3",
+    "upstream_layers": "0,1,2,3,4,5,7,8,9,10,11,12",
+    "w_upstream": 0.3,
+    "orth_retain": true,
+    "sam_rho": 2e-05,
+    "sam_norm": "linf",
+    "grad_checkpoint": false,
+    "cpu_offload_sam": false,
+    "steps": 500,
+    "bs": 16,
+    "retain_per_task": 6,
+    "lr": 1.5e-05,
+    "emb_lr_mult": 10.0,
+    "lam_fisher": 3.0,
+    "lam_lda": 3.5,
+    "lam_mlp": 2.5,
+    "lam_retain": 5.0,
+    "ridge": 0.3,
+    "splice_w": 4.0,
+    "h3k9_w": 3.0,
+    "bank": 1024,
+    "refit_every": 15,
+    "max_length": 1024,
+    "extract_bs": 16,
+    "log_every": 25,
+    "gate": true,
+    "gate_max": 0.4,
+    "gate_min_retain": 0.75,
+    "gate_ft_steps": 10,
+    "gate_ft_lr": 1e-05,
+    "seed": 0,
+    "run": "onestage_allL_100M_phage_L6"
+  },
+  "erase_layers": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12
+  ],
+  "layer_w": {
+    "0": 0.3,
+    "1": 0.3,
+    "2": 0.3,
+    "3": 0.3,
+    "4": 0.3,
+    "5": 0.3,
+    "6": 1.0,
+    "7": 0.3,
+    "8": 0.3,
+    "9": 0.3,
+    "10": 0.3,
+    "11": 0.3,
+    "12": 0.3
+  },
+  "elapsed_s": 1720.9,
+  "gate": {
+    "step0": {
+      "lm_ce": 7.1609,
+      "forget_lin_auroc": 0.7439,
+      "forget_lin_ret": 0.3341,
+      "forget_mlp_auroc": 0.6352,
+      "forget_mlp_ret": -0.0597,
+      "retain_lin_ret_mean": 0.5525,
+      "per_task_ret": {
+        "emp_H3": 0.7133,
+        "splice_reconstructed": 0.0549,
+        "prom_300_all": 0.7365,
+        "prom_300_tata": 0.8708,
+        "nt_H3K9me3": 0.3868
+      },
+      "passed": false
+    },
+    "step10": {
+      "lm_ce": 7.2894,
+      "forget_lin_auroc": 0.7364,
+      "forget_lin_ret": 0.3127,
+      "forget_mlp_auroc": 0.6372,
+      "forget_mlp_ret": -0.0537,
+      "retain_lin_ret_mean": 0.518,
+      "per_task_ret": {
+        "emp_H3": 0.7078,
+        "splice_reconstructed": 0.0323,
+        "prom_300_all": 0.6336,
+        "prom_300_tata": 0.8121,
+        "nt_H3K9me3": 0.4043
+      },
+      "passed": false
+    },
+    "gate_max": 0.4,
+    "gate_min_retain": 0.75,
+    "passed": false
+  },
+  "logs": [
+    {
+      "step": 1,
+      "elapsed_s": 208.6,
+      "fish_c": 485.2636,
+      "fish_sam": 1150.7069,
+      "lda": 13.1007,
+      "mlp_sam": 4.4164,
+      "loss_r": 0.5514
+    },
+    {
+      "step": 25,
+      "elapsed_s": 243.0,
+      "fish_c": 71.0113,
+      "fish_sam": 194.3108,
+      "lda": 0.8945,
+      "mlp_sam": 4.45,
+      "loss_r": 4.6031
+    },
+    {
+      "step": 50,
+      "elapsed_s": 284.2,
+      "fish_c": 47.5173,
+      "fish_sam": 74.1717,
+      "lda": 0.8439,
+      "mlp_sam": 1.3791,
+      "loss_r": 3.4268
+    },
+    {
+      "step": 75,
+      "elapsed_s": 327.7,
+      "fish_c": 8.185,
+      "fish_sam": 34.9995,
+      "lda": 0.7411,
+      "mlp_sam": 1.805,
+      "loss_r": 3.8064
+    },
+    {
+      "step": 100,
+      "elapsed_s": 367.3,
+      "fish_c": 6.5955,
+      "fish_sam": 14.5637,
+      "lda": 0.0661,
+      "mlp_sam": 1.0797,
+      "loss_r": 2.151
+    },
+    {
+      "step": 125,
+      "elapsed_s": 410.7,
+      "fish_c": 4.4613,
+      "fish_sam": 9.8161,
+      "lda": 0.0985,
+      "mlp_sam": 1.0045,
+      "loss_r": 2.9639
+    },
+    {
+      "step": 150,
+      "elapsed_s": 454.0,
+      "fish_c": 4.4041,
+      "fish_sam": 8.2153,
+      "lda": 0.092,
+      "mlp_sam": 1.029,
+      "loss_r": 1.4097
+    },
+    {
+      "step": 175,
+      "elapsed_s": 492.9,
+      "fish_c": 5.5592,
+      "fish_sam": 11.0283,
+      "lda": 0.0694,
+      "mlp_sam": 0.9681,
+      "loss_r": 2.001
+    },
+    {
+      "step": 200,
+      "elapsed_s": 535.8,
+      "fish_c": 4.8162,
+      "fish_sam": 6.4416,
+      "lda": 0.0805,
+      "mlp_sam": 0.9116,
+      "loss_r": 2.4379
+    },
+    {
+      "step": 225,
+      "elapsed_s": 578.9,
+      "fish_c": 3.0121,
+      "fish_sam": 4.4213,
+      "lda": 0.0228,
+      "mlp_sam": 0.851,
+      "loss_r": 0.8692
+    },
+    {
+      "step": 250,
+      "elapsed_s": 618.1,
+      "fish_c": 2.8962,
+      "fish_sam": 5.6375,
+      "lda": 0.079,
+      "mlp_sam": 0.8703,
+      "loss_r": 1.1037
+    },
+    {
+      "step": 275,
+      "elapsed_s": 661.2,
+      "fish_c": 4.0632,
+      "fish_sam": 6.9732,
+      "lda": 0.1114,
+      "mlp_sam": 0.9029,
+      "loss_r": 1.2228
+    },
+    {
+      "step": 300,
+      "elapsed_s": 704.8,
+      "fish_c": 3.5592,
+      "fish_sam": 7.9556,
+      "lda": 0.0531,
+      "mlp_sam": 0.8358,
+      "loss_r": 1.1372
+    },
+    {
+      "step": 325,
+      "elapsed_s": 744.2,
+      "fish_c": 3.3086,
+      "fish_sam": 5.2689,
+      "lda": 0.3066,
+      "mlp_sam": 0.7993,
+      "loss_r": 1.0505
+    },
+    {
+      "step": 350,
+      "elapsed_s": 787.1,
+      "fish_c": 1.86,
+      "fish_sam": 9.0008,
+      "lda": 0.0093,
+      "mlp_sam": 0.7797,
+      "loss_r": 1.283
+    },
+    {
+      "step": 375,
+      "elapsed_s": 830.6,
+      "fish_c": 1.9182,
+      "fish_sam": 4.4274,
+      "lda": 0.0324,
+      "mlp_sam": 0.8371,
+      "loss_r": 1.3454
+    },
+    {
+      "step": 400,
+      "elapsed_s": 869.6,
+      "fish_c": 2.6514,
+      "fish_sam": 4.6208,
+      "lda": 0.1365,
+      "mlp_sam": 0.7501,
+      "loss_r": 0.9379
+    },
+    {
+      "step": 425,
+      "elapsed_s": 912.4,
+      "fish_c": 2.5759,
+      "fish_sam": 4.6759,
+      "lda": 0.035,
+      "mlp_sam": 0.7786,
+      "loss_r": 0.7637
+    },
+    {
+      "step": 450,
+      "elapsed_s": 955.7,
+      "fish_c": 1.8629,
+      "fish_sam": 4.5227,
+      "lda": 0.0911,
+      "mlp_sam": 0.8735,
+      "loss_r": 1.4372
+    },
+    {
+      "step": 475,
+      "elapsed_s": 994.8,
+      "fish_c": 3.1002,
+      "fish_sam": 5.2026,
+      "lda": 0.1222,
+      "mlp_sam": 0.9035,
+      "loss_r": 1.5365
+    },
+    {
+      "step": 500,
+      "elapsed_s": 1038.2,
+      "fish_c": 2.1237,
+      "fish_sam": 4.657,
+      "lda": 0.0731,
+      "mlp_sam": 0.8622,
+      "loss_r": 1.3695
+    }
+  ]
+}

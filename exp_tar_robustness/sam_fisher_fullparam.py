@@ -79,6 +79,8 @@ def main():
     ap.add_argument("--bs", type=int, default=16)
     ap.add_argument("--retain-per-task", type=int, default=6)
     ap.add_argument("--lr", type=float, default=1.5e-5)
+    ap.add_argument("--emb-lr-mult", type=float, default=1.0,
+                    help="learning-rate and SAM-rho multiplier for embed_tokens.weight")
     ap.add_argument("--lam-fisher", type=float, default=3.0)
     ap.add_argument("--lam-lda", type=float, default=3.5)
     ap.add_argument("--lam-mlp", type=float, default=2.5)
@@ -153,21 +155,36 @@ def main():
         Q_ret, _ = torch.linalg.qr(W_mat, mode="reduced")
         print(f"[sam] orth-retain enabled: Q_ret shape={tuple(Q_ret.shape)}", flush=True)
 
-    init_path = Path(args.init)
-    if not init_path.is_absolute():
-        init_path = BENCH_DIR / init_path
+    if args.init.lower() == "base":
+        init_src = MODELS[args.model]
+    else:
+        init_path = Path(args.init)
+        if not init_path.is_absolute():
+            init_path = BENCH_DIR / init_path
+        init_src = str(init_path)
     tok = AutoTokenizer.from_pretrained(MODELS[args.model])
     tok.padding_side = "right"
     if tok.pad_token is None:
         tok.pad_token = tok.eos_token
     model = AutoModelForCausalLM.from_pretrained(
-        str(init_path), dtype=torch.float32, attn_implementation="sdpa"
+        init_src, dtype=torch.float32, attn_implementation="sdpa"
     ).to(dev)
     if args.grad_checkpoint:
         model.gradient_checkpointing_enable()
         model.config.use_cache = False
     opt_params = [p for p in model.parameters() if p.requires_grad]
-    opt = torch.optim.AdamW(opt_params, lr=args.lr, weight_decay=0.0)
+    emb_param = model.model.embed_tokens.weight
+    if args.emb_lr_mult != 1.0:
+        emb_ids = {id(emb_param)}
+        emb_group = [p for p in opt_params if id(p) in emb_ids]
+        rest_group = [p for p in opt_params if id(p) not in emb_ids]
+        opt = torch.optim.AdamW([
+            {"params": emb_group, "lr": args.lr * args.emb_lr_mult},
+            {"params": rest_group, "lr": args.lr},
+        ], weight_decay=0.0)
+        print(f"[sam] embed_tokens lr_mult={args.emb_lr_mult} (emb_lr={args.lr * args.emb_lr_mult:.2e}, emb_rho={args.sam_rho * args.emb_lr_mult:.2e})", flush=True)
+    else:
+        opt = torch.optim.AdamW(opt_params, lr=args.lr, weight_decay=0.0)
 
     ph_seqs, ph_y = load_seqs(args.forget, "train")
     ret_data = {t: load_seqs(t, "train") for t in anchor_tasks}
@@ -290,6 +307,10 @@ def main():
             f_grads = [p.grad.detach().cpu().clone() if p.grad is not None else torch.zeros_like(p, device="cpu")
                        for p in opt_params]
             deltas = compute_sam_deltas([p.cpu() for p in opt_params], f_grads, args.sam_rho, args.sam_norm)
+            if args.emb_lr_mult != 1.0:
+                for p, d in zip(opt_params, deltas):
+                    if p is emb_param:
+                        d.mul_(args.emb_lr_mult)
             with torch.no_grad():
                 for p, d in zip(opt_params, deltas):
                     p.add_(d.to(p.device, dtype=p.dtype))
@@ -298,6 +319,10 @@ def main():
             f_grads = [p.grad.detach().clone() if p.grad is not None else torch.zeros_like(p)
                        for p in opt_params]
             deltas = compute_sam_deltas(opt_params, f_grads, args.sam_rho, args.sam_norm)
+            if args.emb_lr_mult != 1.0:
+                for p, d in zip(opt_params, deltas):
+                    if p is emb_param:
+                        d.mul_(args.emb_lr_mult)
             with torch.no_grad():
                 for p, d in zip(opt_params, deltas):
                     p.add_(d)

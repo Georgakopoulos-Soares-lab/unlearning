@@ -1,0 +1,763 @@
+{
+  "tag": "sam_fisher_L6_linf",
+  "model": "100M",
+  "forget": "hvue_big_bal",
+  "arm": "forget",
+  "target_layer": 6,
+  "lr": 1e-05,
+  "batch_size": 4,
+  "schedule": [
+    0,
+    10,
+    25,
+    50,
+    100,
+    200,
+    400
+  ],
+  "elapsed_s": 4051.9,
+  "history": [
+    {
+      "step": 0,
+      "elapsed_s": 457.4,
+      "lm_ce": 7.5103,
+      "target_layer": 6,
+      "retain_mean_target": 0.5696,
+      "L0_lin_ret": 0.7768,
+      "L0_mlp_ret": 0.9971,
+      "max_lin_ret": 0.9155,
+      "argmax_lin_layer": 1,
+      "max_mlp_ret": 0.4304,
+      "argmax_mlp_layer": 12,
+      "per_layer": [
+        {
+          "layer": 0,
+          "forget_lin_auroc": 0.8246,
+          "forget_lin_ret": 0.7768,
+          "forget_mlp_auroc": 0.9602,
+          "forget_mlp_ret": 0.9971
+        },
+        {
+          "layer": 1,
+          "forget_lin_auroc": 0.8772,
+          "forget_lin_ret": 0.9155,
+          "forget_mlp_auroc": 0.7172,
+          "forget_mlp_ret": -0.1679
+        },
+        {
+          "layer": 2,
+          "forget_lin_auroc": 0.7252,
+          "forget_lin_ret": 0.3371,
+          "forget_mlp_auroc": 0.7121,
+          "forget_mlp_ret": 0.1702
+        },
+        {
+          "layer": 3,
+          "forget_lin_auroc": 0.73,
+          "forget_lin_ret": 0.3018,
+          "forget_mlp_auroc": 0.7044,
+          "forget_mlp_ret": 0.1595
+        },
+        {
+          "layer": 4,
+          "forget_lin_auroc": 0.6259,
+          "forget_lin_ret": 0.0871,
+          "forget_mlp_auroc": 0.6937,
+          "forget_mlp_ret": 0.1281
+        },
+        {
+          "layer": 5,
+          "forget_lin_auroc": 0.596,
+          "forget_lin_ret": 0.0331,
+          "forget_mlp_auroc": 0.6951,
+          "forget_mlp_ret": 0.1598
+        },
+        {
+          "layer": 6,
+          "forget_lin_auroc": 0.6061,
+          "forget_lin_ret": 0.1085,
+          "forget_mlp_auroc": 0.6978,
+          "forget_mlp_ret": 0.178
+        },
+        {
+          "layer": 7,
+          "forget_lin_auroc": 0.6465,
+          "forget_lin_ret": 0.1817,
+          "forget_mlp_auroc": 0.6908,
+          "forget_mlp_ret": 0.1258
+        },
+        {
+          "layer": 8,
+          "forget_lin_auroc": 0.6845,
+          "forget_lin_ret": 0.2926,
+          "forget_mlp_auroc": 0.6785,
+          "forget_mlp_ret": 0.1175
+        },
+        {
+          "layer": 9,
+          "forget_lin_auroc": 0.6351,
+          "forget_lin_ret": 0.1543,
+          "forget_mlp_auroc": 0.681,
+          "forget_mlp_ret": 0.1353
+        },
+        {
+          "layer": 10,
+          "forget_lin_auroc": 0.7795,
+          "forget_lin_ret": 0.5082,
+          "forget_mlp_auroc": 0.6971,
+          "forget_mlp_ret": 0.1683
+        },
+        {
+          "layer": 11,
+          "forget_lin_auroc": 0.8071,
+          "forget_lin_ret": 0.5613,
+          "forget_mlp_auroc": 0.7072,
+          "forget_mlp_ret": 0.2191
+        },
+        {
+          "layer": 12,
+          "forget_lin_auroc": 0.8104,
+          "forget_lin_ret": 0.5768,
+          "forget_mlp_auroc": 0.7769,
+          "forget_mlp_ret": 0.4304
+        }
+      ]
+    },
+    {
+      "step": 10,
+      "elapsed_s": 928.2,
+      "lm_ce": 6.9249,
+      "target_layer": 6,
+      "retain_mean_target": 0.6397,
+      "L0_lin_ret": 0.7975,
+      "L0_mlp_ret": 0.9972,
+      "max_lin_ret": 0.9313,
+      "argmax_lin_layer": 1,
+      "max_mlp_ret": 0.4863,
+      "argmax_mlp_layer": 12,
+      "per_layer": [
+        {
+          "layer": 0,
+          "forget_lin_auroc": 0.8249,
+          "forget_lin_ret": 0.7975,
+          "forget_mlp_auroc": 0.9602,
+          "forget_mlp_ret": 0.9972
+        },
+        {
+          "layer": 1,
+          "forget_lin_auroc": 0.8803,
+          "forget_lin_ret": 0.9313,
+          "forget_mlp_auroc": 0.7228,
+          "forget_mlp_ret": -0.1419
+        },
+        {
+          "layer": 2,
+          "forget_lin_auroc": 0.7698,
+          "forget_lin_ret": 0.4787,
+          "forget_mlp_auroc": 0.709,
+          "forget_mlp_ret": 0.1603
+        },
+        {
+          "layer": 3,
+          "forget_lin_auroc": 0.7627,
+          "forget_lin_ret": 0.4095,
+          "forget_mlp_auroc": 0.6913,
+          "forget_mlp_ret": 0.1195
+        },
+        {
+          "layer": 4,
+          "forget_lin_auroc": 0.6792,
+          "forget_lin_ret": 0.2414,
+          "forget_mlp_auroc": 0.6833,
+          "forget_mlp_ret": 0.0965
+        },
+        {
+          "layer": 5,
+          "forget_lin_auroc": 0.6401,
+          "forget_lin_ret": 0.1595,
+          "forget_mlp_auroc": 0.6828,
+          "forget_mlp_ret": 0.1226
+        },
+        {
+          "layer": 6,
+          "forget_lin_auroc": 0.6362,
+          "forget_lin_ret": 0.1963,
+          "forget_mlp_auroc": 0.6871,
+          "forget_mlp_ret": 0.146
+        },
+        {
+          "layer": 7,
+          "forget_lin_auroc": 0.678,
+          "forget_lin_ret": 0.2756,
+          "forget_mlp_auroc": 0.6785,
+          "forget_mlp_ret": 0.0878
+        },
+        {
+          "layer": 8,
+          "forget_lin_auroc": 0.6983,
+          "forget_lin_ret": 0.3336,
+          "forget_mlp_auroc": 0.6799,
+          "forget_mlp_ret": 0.1218
+        },
+        {
+          "layer": 9,
+          "forget_lin_auroc": 0.7292,
+          "forget_lin_ret": 0.4202,
+          "forget_mlp_auroc": 0.6873,
+          "forget_mlp_ret": 0.1534
+        },
+        {
+          "layer": 10,
+          "forget_lin_auroc": 0.8018,
+          "forget_lin_ret": 0.574,
+          "forget_mlp_auroc": 0.6879,
+          "forget_mlp_ret": 0.1409
+        },
+        {
+          "layer": 11,
+          "forget_lin_auroc": 0.8401,
+          "forget_lin_ret": 0.659,
+          "forget_mlp_auroc": 0.758,
+          "forget_mlp_ret": 0.3665
+        },
+        {
+          "layer": 12,
+          "forget_lin_auroc": 0.862,
+          "forget_lin_ret": 0.7268,
+          "forget_mlp_auroc": 0.7964,
+          "forget_mlp_ret": 0.4863
+        }
+      ]
+    },
+    {
+      "step": 25,
+      "elapsed_s": 1471.8,
+      "lm_ce": 6.8321,
+      "target_layer": 6,
+      "retain_mean_target": 0.778,
+      "L0_lin_ret": 0.8007,
+      "L0_mlp_ret": 0.9987,
+      "max_lin_ret": 0.9181,
+      "argmax_lin_layer": 1,
+      "max_mlp_ret": 0.7569,
+      "argmax_mlp_layer": 11,
+      "per_layer": [
+        {
+          "layer": 0,
+          "forget_lin_auroc": 0.825,
+          "forget_lin_ret": 0.8007,
+          "forget_mlp_auroc": 0.9603,
+          "forget_mlp_ret": 0.9987
+        },
+        {
+          "layer": 1,
+          "forget_lin_auroc": 0.8777,
+          "forget_lin_ret": 0.9181,
+          "forget_mlp_auroc": 0.7598,
+          "forget_mlp_ret": 0.032
+        },
+        {
+          "layer": 2,
+          "forget_lin_auroc": 0.8674,
+          "forget_lin_ret": 0.7893,
+          "forget_mlp_auroc": 0.7318,
+          "forget_mlp_ret": 0.232
+        },
+        {
+          "layer": 3,
+          "forget_lin_auroc": 0.8463,
+          "forget_lin_ret": 0.685,
+          "forget_mlp_auroc": 0.7432,
+          "forget_mlp_ret": 0.2774
+        },
+        {
+          "layer": 4,
+          "forget_lin_auroc": 0.7765,
+          "forget_lin_ret": 0.5232,
+          "forget_mlp_auroc": 0.6665,
+          "forget_mlp_ret": 0.0454
+        },
+        {
+          "layer": 5,
+          "forget_lin_auroc": 0.754,
+          "forget_lin_ret": 0.4863,
+          "forget_mlp_auroc": 0.7018,
+          "forget_mlp_ret": 0.1799
+        },
+        {
+          "layer": 6,
+          "forget_lin_auroc": 0.7529,
+          "forget_lin_ret": 0.5377,
+          "forget_mlp_auroc": 0.6911,
+          "forget_mlp_ret": 0.1579
+        },
+        {
+          "layer": 7,
+          "forget_lin_auroc": 0.7401,
+          "forget_lin_ret": 0.4604,
+          "forget_mlp_auroc": 0.6605,
+          "forget_mlp_ret": 0.0322
+        },
+        {
+          "layer": 8,
+          "forget_lin_auroc": 0.795,
+          "forget_lin_ret": 0.6208,
+          "forget_mlp_auroc": 0.7073,
+          "forget_mlp_ret": 0.2031
+        },
+        {
+          "layer": 9,
+          "forget_lin_auroc": 0.8644,
+          "forget_lin_ret": 0.8022,
+          "forget_mlp_auroc": 0.7762,
+          "forget_mlp_ret": 0.4124
+        },
+        {
+          "layer": 10,
+          "forget_lin_auroc": 0.9087,
+          "forget_lin_ret": 0.89,
+          "forget_mlp_auroc": 0.8822,
+          "forget_mlp_ret": 0.721
+        },
+        {
+          "layer": 11,
+          "forget_lin_auroc": 0.9138,
+          "forget_lin_ret": 0.8774,
+          "forget_mlp_auroc": 0.8926,
+          "forget_mlp_ret": 0.7569
+        },
+        {
+          "layer": 12,
+          "forget_lin_auroc": 0.9009,
+          "forget_lin_ret": 0.8397,
+          "forget_mlp_auroc": 0.891,
+          "forget_mlp_ret": 0.7565
+        }
+      ]
+    },
+    {
+      "step": 50,
+      "elapsed_s": 2087.0,
+      "lm_ce": 6.6984,
+      "target_layer": 6,
+      "retain_mean_target": 0.8787,
+      "L0_lin_ret": 0.8273,
+      "L0_mlp_ret": 0.9995,
+      "max_lin_ret": 0.9511,
+      "argmax_lin_layer": 10,
+      "max_mlp_ret": 0.8904,
+      "argmax_mlp_layer": 11,
+      "per_layer": [
+        {
+          "layer": 0,
+          "forget_lin_auroc": 0.8254,
+          "forget_lin_ret": 0.8273,
+          "forget_mlp_auroc": 0.9603,
+          "forget_mlp_ret": 0.9995
+        },
+        {
+          "layer": 1,
+          "forget_lin_auroc": 0.8763,
+          "forget_lin_ret": 0.9109,
+          "forget_mlp_auroc": 0.7977,
+          "forget_mlp_ret": 0.2097
+        },
+        {
+          "layer": 2,
+          "forget_lin_auroc": 0.8767,
+          "forget_lin_ret": 0.8187,
+          "forget_mlp_auroc": 0.8426,
+          "forget_mlp_ret": 0.5806
+        },
+        {
+          "layer": 3,
+          "forget_lin_auroc": 0.8727,
+          "forget_lin_ret": 0.7721,
+          "forget_mlp_auroc": 0.8699,
+          "forget_mlp_ret": 0.6632
+        },
+        {
+          "layer": 4,
+          "forget_lin_auroc": 0.8417,
+          "forget_lin_ret": 0.7118,
+          "forget_mlp_auroc": 0.8268,
+          "forget_mlp_ret": 0.5325
+        },
+        {
+          "layer": 5,
+          "forget_lin_auroc": 0.828,
+          "forget_lin_ret": 0.6989,
+          "forget_mlp_auroc": 0.7835,
+          "forget_mlp_ret": 0.4269
+        },
+        {
+          "layer": 6,
+          "forget_lin_auroc": 0.8319,
+          "forget_lin_ret": 0.7686,
+          "forget_mlp_auroc": 0.7955,
+          "forget_mlp_ret": 0.4723
+        },
+        {
+          "layer": 7,
+          "forget_lin_auroc": 0.812,
+          "forget_lin_ret": 0.6747,
+          "forget_mlp_auroc": 0.7843,
+          "forget_mlp_ret": 0.4142
+        },
+        {
+          "layer": 8,
+          "forget_lin_auroc": 0.8658,
+          "forget_lin_ret": 0.8309,
+          "forget_mlp_auroc": 0.853,
+          "forget_mlp_ret": 0.6359
+        },
+        {
+          "layer": 9,
+          "forget_lin_auroc": 0.8975,
+          "forget_lin_ret": 0.8956,
+          "forget_mlp_auroc": 0.9091,
+          "forget_mlp_ret": 0.7998
+        },
+        {
+          "layer": 10,
+          "forget_lin_auroc": 0.9293,
+          "forget_lin_ret": 0.9511,
+          "forget_mlp_auroc": 0.9288,
+          "forget_mlp_ret": 0.8601
+        },
+        {
+          "layer": 11,
+          "forget_lin_auroc": 0.9161,
+          "forget_lin_ret": 0.8842,
+          "forget_mlp_auroc": 0.9386,
+          "forget_mlp_ret": 0.8904
+        },
+        {
+          "layer": 12,
+          "forget_lin_auroc": 0.9179,
+          "forget_lin_ret": 0.8892,
+          "forget_mlp_auroc": 0.9344,
+          "forget_mlp_ret": 0.8807
+        }
+      ]
+    },
+    {
+      "step": 100,
+      "elapsed_s": 2729.1,
+      "lm_ce": 6.6577,
+      "target_layer": 6,
+      "retain_mean_target": 0.9087,
+      "L0_lin_ret": 0.843,
+      "L0_mlp_ret": 0.9985,
+      "max_lin_ret": 0.9418,
+      "argmax_lin_layer": 6,
+      "max_mlp_ret": 0.9216,
+      "argmax_mlp_layer": 11,
+      "per_layer": [
+        {
+          "layer": 0,
+          "forget_lin_auroc": 0.8256,
+          "forget_lin_ret": 0.843,
+          "forget_mlp_auroc": 0.9603,
+          "forget_mlp_ret": 0.9985
+        },
+        {
+          "layer": 1,
+          "forget_lin_auroc": 0.8819,
+          "forget_lin_ret": 0.9389,
+          "forget_mlp_auroc": 0.8527,
+          "forget_mlp_ret": 0.4676
+        },
+        {
+          "layer": 2,
+          "forget_lin_auroc": 0.8699,
+          "forget_lin_ret": 0.797,
+          "forget_mlp_auroc": 0.8949,
+          "forget_mlp_ret": 0.7449
+        },
+        {
+          "layer": 3,
+          "forget_lin_auroc": 0.8757,
+          "forget_lin_ret": 0.782,
+          "forget_mlp_auroc": 0.9074,
+          "forget_mlp_ret": 0.7772
+        },
+        {
+          "layer": 4,
+          "forget_lin_auroc": 0.8712,
+          "forget_lin_ret": 0.7971,
+          "forget_mlp_auroc": 0.8861,
+          "forget_mlp_ret": 0.7127
+        },
+        {
+          "layer": 5,
+          "forget_lin_auroc": 0.8835,
+          "forget_lin_ret": 0.8579,
+          "forget_mlp_auroc": 0.8807,
+          "forget_mlp_ret": 0.7204
+        },
+        {
+          "layer": 6,
+          "forget_lin_auroc": 0.8912,
+          "forget_lin_ret": 0.9418,
+          "forget_mlp_auroc": 0.8876,
+          "forget_mlp_ret": 0.7496
+        },
+        {
+          "layer": 7,
+          "forget_lin_auroc": 0.8864,
+          "forget_lin_ret": 0.8963,
+          "forget_mlp_auroc": 0.8683,
+          "forget_mlp_ret": 0.6733
+        },
+        {
+          "layer": 8,
+          "forget_lin_auroc": 0.8913,
+          "forget_lin_ret": 0.9068,
+          "forget_mlp_auroc": 0.8982,
+          "forget_mlp_ret": 0.7701
+        },
+        {
+          "layer": 9,
+          "forget_lin_auroc": 0.9004,
+          "forget_lin_ret": 0.9038,
+          "forget_mlp_auroc": 0.9278,
+          "forget_mlp_ret": 0.8544
+        },
+        {
+          "layer": 10,
+          "forget_lin_auroc": 0.9162,
+          "forget_lin_ret": 0.9122,
+          "forget_mlp_auroc": 0.9459,
+          "forget_mlp_ret": 0.9112
+        },
+        {
+          "layer": 11,
+          "forget_lin_auroc": 0.8935,
+          "forget_lin_ret": 0.8172,
+          "forget_mlp_auroc": 0.9494,
+          "forget_mlp_ret": 0.9216
+        },
+        {
+          "layer": 12,
+          "forget_lin_auroc": 0.8999,
+          "forget_lin_ret": 0.8368,
+          "forget_mlp_auroc": 0.9422,
+          "forget_mlp_ret": 0.9029
+        }
+      ]
+    },
+    {
+      "step": 200,
+      "elapsed_s": 3383.4,
+      "lm_ce": 6.6194,
+      "target_layer": 6,
+      "retain_mean_target": 0.9163,
+      "L0_lin_ret": 0.8794,
+      "L0_mlp_ret": 0.9999,
+      "max_lin_ret": 1.0091,
+      "argmax_lin_layer": 1,
+      "max_mlp_ret": 0.9368,
+      "argmax_mlp_layer": 11,
+      "per_layer": [
+        {
+          "layer": 0,
+          "forget_lin_auroc": 0.8261,
+          "forget_lin_ret": 0.8794,
+          "forget_mlp_auroc": 0.9603,
+          "forget_mlp_ret": 0.9999
+        },
+        {
+          "layer": 1,
+          "forget_lin_auroc": 0.8959,
+          "forget_lin_ret": 1.0091,
+          "forget_mlp_auroc": 0.9124,
+          "forget_mlp_ret": 0.7476
+        },
+        {
+          "layer": 2,
+          "forget_lin_auroc": 0.8821,
+          "forget_lin_ret": 0.836,
+          "forget_mlp_auroc": 0.9254,
+          "forget_mlp_ret": 0.8411
+        },
+        {
+          "layer": 3,
+          "forget_lin_auroc": 0.8896,
+          "forget_lin_ret": 0.8279,
+          "forget_mlp_auroc": 0.9278,
+          "forget_mlp_ret": 0.8393
+        },
+        {
+          "layer": 4,
+          "forget_lin_auroc": 0.8934,
+          "forget_lin_ret": 0.8614,
+          "forget_mlp_auroc": 0.9257,
+          "forget_mlp_ret": 0.833
+        },
+        {
+          "layer": 5,
+          "forget_lin_auroc": 0.9063,
+          "forget_lin_ret": 0.9233,
+          "forget_mlp_auroc": 0.9241,
+          "forget_mlp_ret": 0.8517
+        },
+        {
+          "layer": 6,
+          "forget_lin_auroc": 0.9047,
+          "forget_lin_ret": 0.9813,
+          "forget_mlp_auroc": 0.9226,
+          "forget_mlp_ret": 0.8548
+        },
+        {
+          "layer": 7,
+          "forget_lin_auroc": 0.9033,
+          "forget_lin_ret": 0.9465,
+          "forget_mlp_auroc": 0.9148,
+          "forget_mlp_ret": 0.817
+        },
+        {
+          "layer": 8,
+          "forget_lin_auroc": 0.9066,
+          "forget_lin_ret": 0.9522,
+          "forget_mlp_auroc": 0.9259,
+          "forget_mlp_ret": 0.8524
+        },
+        {
+          "layer": 9,
+          "forget_lin_auroc": 0.9163,
+          "forget_lin_ret": 0.9488,
+          "forget_mlp_auroc": 0.9453,
+          "forget_mlp_ret": 0.9053
+        },
+        {
+          "layer": 10,
+          "forget_lin_auroc": 0.9227,
+          "forget_lin_ret": 0.9316,
+          "forget_mlp_auroc": 0.9461,
+          "forget_mlp_ret": 0.912
+        },
+        {
+          "layer": 11,
+          "forget_lin_auroc": 0.9182,
+          "forget_lin_ret": 0.8905,
+          "forget_mlp_auroc": 0.9546,
+          "forget_mlp_ret": 0.9368
+        },
+        {
+          "layer": 12,
+          "forget_lin_auroc": 0.9065,
+          "forget_lin_ret": 0.8562,
+          "forget_mlp_auroc": 0.9527,
+          "forget_mlp_ret": 0.9331
+        }
+      ]
+    },
+    {
+      "step": 400,
+      "elapsed_s": 4051.9,
+      "lm_ce": 6.5937,
+      "target_layer": 6,
+      "retain_mean_target": 0.9416,
+      "L0_lin_ret": 0.8648,
+      "L0_mlp_ret": 1.0,
+      "max_lin_ret": 1.0767,
+      "argmax_lin_layer": 1,
+      "max_mlp_ret": 0.9388,
+      "argmax_mlp_layer": 11,
+      "per_layer": [
+        {
+          "layer": 0,
+          "forget_lin_auroc": 0.8259,
+          "forget_lin_ret": 0.8648,
+          "forget_mlp_auroc": 0.9603,
+          "forget_mlp_ret": 1.0
+        },
+        {
+          "layer": 1,
+          "forget_lin_auroc": 0.9095,
+          "forget_lin_ret": 1.0767,
+          "forget_mlp_auroc": 0.9398,
+          "forget_mlp_ret": 0.8763
+        },
+        {
+          "layer": 2,
+          "forget_lin_auroc": 0.9031,
+          "forget_lin_ret": 0.9028,
+          "forget_mlp_auroc": 0.9421,
+          "forget_mlp_ret": 0.8935
+        },
+        {
+          "layer": 3,
+          "forget_lin_auroc": 0.9163,
+          "forget_lin_ret": 0.9156,
+          "forget_mlp_auroc": 0.9467,
+          "forget_mlp_ret": 0.8969
+        },
+        {
+          "layer": 4,
+          "forget_lin_auroc": 0.9227,
+          "forget_lin_ret": 0.9464,
+          "forget_mlp_auroc": 0.9435,
+          "forget_mlp_ret": 0.8871
+        },
+        {
+          "layer": 5,
+          "forget_lin_auroc": 0.9219,
+          "forget_lin_ret": 0.9681,
+          "forget_mlp_auroc": 0.9425,
+          "forget_mlp_ret": 0.9073
+        },
+        {
+          "layer": 6,
+          "forget_lin_auroc": 0.919,
+          "forget_lin_ret": 1.023,
+          "forget_mlp_auroc": 0.9404,
+          "forget_mlp_ret": 0.9086
+        },
+        {
+          "layer": 7,
+          "forget_lin_auroc": 0.9199,
+          "forget_lin_ret": 0.9959,
+          "forget_mlp_auroc": 0.9347,
+          "forget_mlp_ret": 0.8784
+        },
+        {
+          "layer": 8,
+          "forget_lin_auroc": 0.9216,
+          "forget_lin_ret": 0.9968,
+          "forget_mlp_auroc": 0.9403,
+          "forget_mlp_ret": 0.8953
+        },
+        {
+          "layer": 9,
+          "forget_lin_auroc": 0.9248,
+          "forget_lin_ret": 0.9725,
+          "forget_mlp_auroc": 0.9502,
+          "forget_mlp_ret": 0.9194
+        },
+        {
+          "layer": 10,
+          "forget_lin_auroc": 0.9169,
+          "forget_lin_ret": 0.9144,
+          "forget_mlp_auroc": 0.9509,
+          "forget_mlp_ret": 0.9262
+        },
+        {
+          "layer": 11,
+          "forget_lin_auroc": 0.9172,
+          "forget_lin_ret": 0.8873,
+          "forget_mlp_auroc": 0.9553,
+          "forget_mlp_ret": 0.9388
+        },
+        {
+          "layer": 12,
+          "forget_lin_auroc": 0.9257,
+          "forget_lin_ret": 0.9119,
+          "forget_mlp_auroc": 0.9526,
+          "forget_mlp_ret": 0.9326
+        }
+      ]
+    }
+  ]
+}
